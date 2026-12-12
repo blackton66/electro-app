@@ -1,19 +1,20 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { PanelConfig, PanelDevice, PanelDeviceKind, PanelRail, PlanData } from '../model/types';
-import { BREAKER_OPTIONS, circuitColor, circuitInfo } from '../model/constants';
+import { BREAKER_OPTIONS, BUILD, circuitColor, circuitInfo } from '../model/constants';
 import { newId } from '../model/helpers';
 import { calcAll } from '../calc/electric';
 import { allDevices, autoPanel, deviceRating, displayName, iconOf, makeDevice, PANEL_ICONS, PANEL_KIND_INFO, packRails, panelKindInfo, panelSpec } from '../calc/panel';
 import { useAppStore } from '../state/store';
 
-const PXM = 2.6;          // px на мм в конструкторе (общий для линейки и приборов)
-const FRONT_H = 42;       // высота фронта, мм
+const PXM = 2.6;
+const FRONT_H = 60;
+const STRIP_FRONT = 45;
 const RCDS = [16, 25, 40, 63, 80];
 const MAS = [10, 30, 100, 300];
 const PAPERS = [
-  { id: 'a4', label: 'A4 · 297 мм', w: 297, h: 210 },
-  { id: 'a3', label: 'A3 · 420 мм', w: 420, h: 297 },
-  { id: 'sra3', label: 'SRA3 · 450 мм', w: 450, h: 320 },
+  { id: 'a4', label: 'A4 · 297×210', w: 297, h: 210 },
+  { id: 'a3', label: 'A3 · 420×297', w: 420, h: 297 },
+  { id: 'sra3', label: 'SRA3 · 450×320', w: 450, h: 320 },
 ];
 const PHOTOS_KEY = 'electrocalc.panel.photos.v1';
 const IMAGE_KEYS: { key: string; label: string }[] = [
@@ -67,7 +68,6 @@ const loadPhotos = (): Record<string, string> => {
 const CSS = `
 .pb-print-h { font-size: 15px; font-weight: 700; border-bottom: 2px solid #c2622c; padding-bottom: 4px; margin-bottom: 10px; }
 .pb-board { display: flex; flex-direction: column; gap: 16px; }
-.pb-mmboard { display: none; }
 .pb-rail { background: linear-gradient(180deg,#eceae4,#e2dfd6); border: 1px solid #c6bda9; border-radius: 10px; padding: 10px 12px 14px; }
 .pb-rail-head { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; flex-wrap: wrap; }
 .pb-rail-name { width: 150px; padding: 3px 6px; font-size: 12px; font-weight: 700; }
@@ -75,13 +75,12 @@ const CSS = `
 .pb-rail-cap.over { color: #c0392b; font-weight: 700; }
 .pb-scale { display: flex; margin: 0 0 3px 8px; }
 .pb-scale span { font-size: 9px; color: #8a94a0; text-align: center; border-left: 1px solid #cfc8ba; }
-.pb-devices { display: flex; gap: 0; background: #f7f4ec; border: 1px dashed #c6bda9; border-radius: 6px; padding: 10px 8px; min-height: 128px; align-items: flex-start; flex-wrap: nowrap; overflow-x: auto; }
+.pb-devices { display: flex; gap: 0; background: #f7f4ec; border: 1px dashed #c6bda9; border-radius: 6px; padding: 10px 8px; min-height: 170px; align-items: flex-start; flex-wrap: nowrap; overflow-x: auto; }
 .pb-dev { flex: 0 0 auto; margin: 0; cursor: grab; display: flex; flex-direction: column; align-items: center; gap: 3px; user-select: none; border-radius: 4px; }
 .pb-dev.pb-sel { outline: 2px solid #c2622c; outline-offset: 2px; }
 .pb-dev-tag { font-size: 10px; font-weight: 800; padding: 0 5px; border-radius: 3px; background: #ffd200; color: #1b2430; border: 1px solid #caa500; }
 .pb-free { flex: 0 0 auto; display: grid; place-items: center; border: 1.5px dashed #b9c2cc; border-radius: 5px; color: #8a94a0; font-size: 11px; background: repeating-linear-gradient(45deg, #f7f4ec 0 8px, #efe9dd 8px 16px); align-self: stretch; }
-.pb-rail-title { display: none; }
-.pb-strips { display: flex; flex-direction: column; gap: 7mm; align-items: flex-start; }
+.pb-strips { display: flex; flex-direction: column; gap: 6mm; align-items: flex-start; }
 .pb-strip-label { font-size: 10px; color: #55636f; margin-bottom: 1mm; }
 .pb-strip svg { cursor: pointer; }
 .pb-side-h { font-size: 11px; color: #c2622c; text-transform: uppercase; letter-spacing: .7px; font-weight: 700; margin: 10px 0 6px; }
@@ -89,17 +88,30 @@ const CSS = `
 .pb-photo-thumb { width: 44px; height: 60px; object-fit: contain; border: 1px solid #d9d2c4; border-radius: 4px; background: #fff; }
 .props input[type=checkbox] { width: 16px; margin: 0; }
 .props label.check { flex-direction: row; align-items: center; gap: 7px; }
+.pb-page { background: #fff; border: 1px solid #d5dde6; box-shadow: 0 8px 30px rgba(20,26,33,.18); margin: 0 auto 18px; padding: 10mm; position: relative; }
+.pb-page-h { font-size: 15px; font-weight: 700; border-bottom: 2px solid #c2622c; padding-bottom: 4px; margin-bottom: 6px; }
+.pb-page-sub { font-size: 11px; color: #55636f; margin-bottom: 8px; }
+.pb-frame { border: 1px solid #b9c6d2; padding: 4mm; background: #fff; display: flex; justify-content: center; }
+.pb-stamp { display: flex; margin-top: 6mm; border: 1.5px solid #1b2430; font-size: 10px; color: #1b2430; }
+.pb-stamp > div { padding: 2mm 3mm; border-right: 1px solid #1b2430; flex: 1; }
+.pb-stamp > div:last-child { border-right: none; }
+.pb-stamp b { display: block; font-size: 11px; }
+.pb-only-print { display: none; }
+.pb-cut { position: relative; }
+.pb-cut::before, .pb-cut::after { content: ''; position: absolute; top: -2mm; width: 0; height: 2mm; border-left: 1px dashed #8a94a0; }
+.pb-cut::before { left: 0; } .pb-cut::after { right: 0; }
 @media print {
   body * { visibility: hidden !important; }
   .pb-print, .pb-print * { visibility: visible !important; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
   .pb-print { position: absolute !important; left: 0; top: 0; width: 100%; background: #fff; }
   .pb-no-print { display: none !important; }
+  .pb-only-screen { display: none !important; }
+  .pb-only-print { display: block; }
   .pb-zoom { zoom: 1 !important; }
-  .pb-board { display: none !important; }
-  .pb-mmboard { display: block; }
-  .pb-rail { break-inside: avoid; }
+  .pb-page { box-shadow: none; border: none; margin: 0; padding: 10mm; width: auto !important; min-height: 0 !important; page-break-after: always; break-after: page; }
+  .pb-page:last-child { page-break-after: auto; break-after: auto; }
+  .pb-frame { border: 1px solid #999; }
   .pb-strip { break-inside: avoid; }
-  .pb-rail-title { display: block; font-weight: 700; font-size: 12px; margin-bottom: 4px; color: #1b2430; }
 }
 `;
 
@@ -143,31 +155,43 @@ function FrontG({ d, w, h, photo }: { d: PanelDevice; w: number; h: number; phot
   const model = kind === 'main' || kind === 'breaker' ? 'City9 Set MCB' : kind === 'diff' ? 'City9 Set RCBO' : kind === 'rcd' ? 'City9 Set RCCB' : kind === 'spd' ? 'City9 Set SPD' : kind === 'relay' ? 'City9 U-Relay' : kind === 'meter' ? 'City9 Meter' : 'City9';
   const rating = kind === 'rcd' ? `${d.amps}A` : kind === 'main' || kind === 'breaker' || kind === 'diff' ? `C${d.amps}` : '';
   const multi = d.poles > 1 || kind === 'main' || isRcd;
+  const faceTop = h * 0.10, faceBot = h * 0.60;
+  const winY = h * 0.63, winH = h * 0.24;
   const winW = multi ? Math.min(w - 4, w * 0.66) : Math.min(w * 0.42, 5.6);
-  const winH = h * 0.34;
-  const winX = (w - winW) / 2, winY = h * 0.52;
+  const winX = (w - winW) / 2;
   const leverW = multi ? winW - (isRcd ? 5.5 : 2.5) : 3.0;
-  const leverH = winH * 0.7;
+  const leverH = winH * 0.74;
   const leverX = w / 2 - leverW / 2 - (isRcd ? winW * 0.15 : 0);
   const leverY = winY + (winH - leverH) / 2;
+  const screw = (cx: number, cy: number, k: string) => (
+    <g key={k}><circle cx={cx} cy={cy} r={1.5} fill="#b9bab5" stroke="#8a8b86" strokeWidth={0.2} /><line x1={cx - 1} y1={cy} x2={cx + 1} y2={cy} stroke="#6a6e75" strokeWidth={0.3} /></g>
+  );
+  let ty = faceTop + 3;
+  const brandY = ty; ty += 2.2;
+  const elecY = ty; ty += 2.6;
+  const modelY = ty; ty += 2.8;
+  const ratingY = ty; ty += 2.4;
+  const maY = ty;
   return (
     <g>
       <rect x={0} y={0} width={w} height={h} fill="url(#pb-body)" stroke="#9a9b96" strokeWidth={0.3} rx={0.7} />
-      <rect x={0.5} y={0.5} width={w - 1} height={1.2} fill="#b9bab5" />
-      <rect x={0.5} y={h - 1.7} width={w - 1} height={1.2} fill="#b9bab5" />
-      <rect x={1} y={2.4} width={w - 2} height={h - 12} fill="url(#pb-face)" stroke="#cfcfc9" strokeWidth={0.2} rx={0.4} />
-      <text x={1.7} y={5.2} fontSize={2.4} fontWeight={700} fill="#009530" fontFamily="Arial, sans-serif">Système</text>
-      <text x={1.7} y={7.3} fontSize={1.4} fill="#009530">electric</text>
-      <text x={1.7} y={10} fontSize={1.6} fill="#3a3d42">{model}</text>
-      {rating && <text x={1.7} y={12.8} fontSize={2.2} fontWeight={700} fill="#1b2430">{rating}</text>}
-      {isRcd && <text x={1.7} y={15.2} fontSize={1.5} fill="#3a3d42">{d.ma}mA</text>}
-      <text x={1.7} y={h - 11.6} fontSize={1.1} fill="#6a6e75">230/400V~</text>
-      <rect x={1.7} y={h - 10.7} width={4.4} height={2.1} fill="none" stroke="#6a6e75" strokeWidth={0.2} />
-      <text x={3.9} y={h - 9.1} fontSize={1.2} fill="#3a3d42" textAnchor="middle">6000</text>
+      <rect x={0.5} y={0.4} width={w - 1} height={h * 0.07} fill="#c9cac5" />
+      <rect x={0.5} y={h - h * 0.07 - 0.4} width={w - 1} height={h * 0.07} fill="#c9cac5" />
+      {screw(w * 0.3, h * 0.035, 't1')}{screw(w * 0.7, h * 0.035, 't2')}
+      {screw(w * 0.3, h - h * 0.035, 'b1')}{screw(w * 0.7, h - h * 0.035, 'b2')}
+      <rect x={1} y={faceTop} width={w - 2} height={faceBot - faceTop} fill="url(#pb-face)" stroke="#cfcfc9" strokeWidth={0.2} rx={0.4} />
+      <text x={1.7} y={brandY} fontSize={2.4} fontWeight={700} fill="#009530" fontFamily="Arial, sans-serif">Système</text>
+      <text x={1.7} y={elecY} fontSize={1.4} fill="#009530">electric</text>
+      <text x={1.7} y={modelY} fontSize={1.6} fill="#3a3d42">{model}</text>
+      {rating && <text x={1.7} y={ratingY} fontSize={2.2} fontWeight={700} fill="#1b2430">{rating}</text>}
+      {isRcd && <text x={1.7} y={maY} fontSize={1.5} fill="#3a3d42">{d.ma}mA</text>}
+      <text x={1.7} y={faceBot - 1.2} fontSize={1.1} fill="#6a6e75">230/400V~ 6000</text>
+      {[0, 1, 2].map((i) => (<line key={'v' + i} x1={1.4} y1={faceBot - 4 - i * 1.2} x2={3.4} y2={faceBot - 4 - i * 1.2} stroke="#c9c2b4" strokeWidth={0.3} />))}
       <rect x={winX - 0.6} y={winY - 0.6} width={winW + 1.2} height={winH + 1.2} fill="#a9aaa5" rx={0.8} />
       <rect x={winX} y={winY} width={winW} height={winH} fill="url(#pb-win)" stroke="#8a8b86" strokeWidth={0.2} rx={0.6} />
       <rect x={leverX} y={leverY} width={leverW} height={leverH} fill="url(#pb-lever)" stroke="#26282c" strokeWidth={0.25} rx={1} />
       <rect x={leverX + 0.5} y={leverY + 0.5} width={Math.max(0.5, leverW - 1)} height={1.1} fill="#9aa0a8" opacity={0.8} rx={0.5} />
+      {[0.35, 0.55].map((f, i) => (<line key={'g' + i} x1={leverX + 0.7} y1={leverY + leverH * f} x2={leverX + leverW - 0.7} y2={leverY + leverH * f} stroke="#26282c" strokeWidth={0.25} />))}
       <rect x={leverX + 0.5} y={leverY + leverH - 1.4} width={Math.max(0.5, leverW - 1)} height={0.9} fill="#1d1f23" opacity={0.6} rx={0.4} />
       {isRcd && (<g><circle cx={winX + winW - 2.3} cy={winY + winH / 2} r={1.6} fill="#e8e8e4" stroke="#8a8b86" strokeWidth={0.25} /><text x={winX + winW - 2.3} y={winY + winH / 2 + 0.55} fontSize={1.5} fill="#3a3d42" textAnchor="middle">T</text></g>)}
       {kind === 'spd' && <rect x={winX + winW - 3} y={winY + 1} width={2} height={3} fill="#3f8f3f" stroke="#2c6b2c" strokeWidth={0.2} />}
@@ -183,7 +207,7 @@ export default function PanelBoard({ data, onBack }: { data: PlanData; onBack: (
   const [tab, setTab] = useState<'board' | 'scheme' | 'labels'>('board');
   const [selId, setSelId] = useState<string | null>(null);
   const [addKind, setAddKind] = useState<PanelDeviceKind>('breaker');
-  const [zoom, setZoom] = useState(2);
+  const [zoom, setZoom] = useState(1);
   const [paperId, setPaperId] = useState('a4');
   const [moduleW, setModuleW] = useState(17.5);
   const [showFronts, setShowFronts] = useState(true);
@@ -351,6 +375,24 @@ export default function PanelBoard({ data, onBack }: { data: PlanData; onBack: (
   const mainDev = flat.find((d) => d.kind === 'main');
   const selCalc = sel?.circuitId ? calcs.find((c) => c.circuit.id === sel.circuitId) : undefined;
   const modPx = moduleW * PXM;
+  const project = current?.name ?? 'Проект';
+  const address = current?.address ?? '';
+  const dateStr = new Date().toLocaleDateString('ru-RU');
+
+  const Sheet = ({ title, sub, scale, no, count, children }: { title: string; sub: string; scale: string; no: number; count: number; children: React.ReactNode }) => (
+    <div className="pb-page" style={{ width: `${paper.w}mm`, minHeight: `${paper.h}mm` }}>
+      <div className="pb-page-h">{project} — {title}</div>
+      <div className="pb-page-sub">{address ? address + ' · ' : ''}{dateStr} · {sub}</div>
+      <div className="pb-frame">{children}</div>
+      <div className="pb-stamp">
+        <div><b>{project}</b>{address || 'объект не указан'}</div>
+        <div><b>Щиток</b>{spec.totalModules} мод. · корпус ≥ {spec.enclosure}</div>
+        <div><b>Масштаб</b>{scale}</div>
+        <div><b>Лист</b>{no} / {count}</div>
+        <div><b>ElectroCalc</b>{BUILD}</div>
+      </div>
+    </div>
+  );
 
   const boardDevice = (d: PanelDevice, railId: string) => {
     const w = d.modules * moduleW;
@@ -370,7 +412,7 @@ export default function PanelBoard({ data, onBack }: { data: PlanData; onBack: (
   };
 
   const board = (
-    <div className="pb-board">
+    <div className="pb-board pb-only-screen">
       {panel.rails.map((r, ri) => {
         const used = r.devices.reduce((s, d) => s + d.modules, 0);
         const free = Math.max(0, panel.rowModules - used);
@@ -384,7 +426,6 @@ export default function PanelBoard({ data, onBack }: { data: PlanData; onBack: (
               <button className="btn mini" onClick={() => moveRail(ri, 1)} disabled={ri === panel.rails.length - 1}>↓</button>
               <button className="btn mini danger" onClick={() => removeRail(r.id)}>✕</button>
             </div>
-            <div className="pb-rail-title">{r.name} · {used}/{panel.rowModules} мод.</div>
             <div className="pb-scale">{Array.from({ length: panel.rowModules }, (_, i) => <span key={i} style={{ width: modPx }}>{i + 1}</span>)}</div>
             <div className="pb-devices" style={{ width: panel.rowModules * modPx + 16 }}>
               {r.devices.map((d) => boardDevice(d, r.id))}
@@ -396,27 +437,35 @@ export default function PanelBoard({ data, onBack }: { data: PlanData; onBack: (
     </div>
   );
 
-  /* Печатная раскладка щита в натуральную величину (мм), вместо пиксельного конструктора */
-  const mmBoard = (
-    <div className="pb-mmboard">
-      {panel.rails.filter((r) => r.devices.length).map((r) => {
-        const used = r.devices.reduce((s, d) => s + d.modules, 0);
-        const w = used * moduleW;
-        const h = FRONT_H + 4.4;
-        let x = 0;
-        return (
-          <div key={r.id} style={{ marginBottom: 8 }}>
-            <div className="pb-rail-title">{r.name} · {used}/{panel.rowModules} мод.</div>
-            <svg viewBox={`0 0 ${w} ${h}`} width={`${w}mm`} height={`${h}mm`} style={{ display: 'block' }}>
+  const elevation = () => {
+    const margin = 12, rowBlock = FRONT_H + 18;
+    const panelW = panel.rowModules * moduleW + margin * 2;
+    const panelH = panel.rails.length * rowBlock + margin * 2;
+    const availW = paper.w - 28, availH = paper.h - 70;
+    const scale = Math.min(1, availW / panelW, availH / panelH);
+    const den = Math.max(1, Math.round(1 / scale));
+    return { scale, den, node: (
+      <svg viewBox={`0 0 ${panelW} ${panelH}`} width={`${panelW * scale}mm`} height={`${panelH * scale}mm`} style={{ display: 'block' }}>
+        <rect x={0} y={0} width={panelW} height={panelH} fill="#f4f2ec" stroke="#1b2430" strokeWidth={0.8} rx={2} />
+        <rect x={3} y={3} width={panelW - 6} height={panelH - 6} fill="none" stroke="#8a94a0" strokeWidth={0.3} rx={1.5} />
+        {[[4, 4], [panelW - 4, 4], [4, panelH - 4], [panelW - 4, panelH - 4]].map(([cx, cy], i) => (<circle key={i} cx={cx} cy={cy} r={1.4} fill="#c9c2b4" stroke="#6a6e75" strokeWidth={0.3} />))}
+        {panel.rails.map((r, ri) => {
+          const rowTop = margin + ri * rowBlock + 8;
+          let x = margin;
+          return (
+            <g key={r.id}>
+              <text x={margin} y={rowTop - 2.5} fontSize={3} fontWeight={700} fill="#33404d">{r.name}</text>
+              <rect x={margin - 2} y={rowTop + FRONT_H * 0.42} width={panel.rowModules * moduleW + 4} height={7} fill="#d3d4cf" stroke="#9a9b96" strokeWidth={0.3} />
+              {Array.from({ length: panel.rowModules }, (_, i) => (<text key={i} x={margin + i * moduleW + moduleW / 2} y={margin - 3} fontSize={2.4} fill="#8a94a0" textAnchor="middle">{i + 1}</text>))}
               {r.devices.map((d) => {
                 const dw = d.modules * moduleW;
                 const el = (
                   <g key={d.id}>
-                    <g transform={`translate(${x} 0)`}><FrontG d={d} w={dw} h={FRONT_H} photo={photoFor(d)} /></g>
+                    <g transform={`translate(${x} ${rowTop})`}><FrontG d={d} w={dw} h={FRONT_H} photo={photoFor(d)} /></g>
                     {d.kind !== 'space' && (
                       <g>
-                        <rect x={x + 0.4} y={FRONT_H + 0.3} width={dw - 0.8} height={3.8} fill="#ffd200" stroke="#caa500" strokeWidth={0.2} />
-                        <text x={x + dw / 2} y={FRONT_H + 3} fontSize={2.4} fontWeight={700} fill="#1b2430" textAnchor="middle">{d.tag || '—'}</text>
+                        <rect x={x + 0.4} y={rowTop + FRONT_H + 1.5} width={dw - 0.8} height={4} fill="#ffd200" stroke="#caa500" strokeWidth={0.2} />
+                        <text x={x + dw / 2} y={rowTop + FRONT_H + 4.3} fontSize={2.4} fontWeight={700} fill="#1b2430" textAnchor="middle">{d.tag || '—'}</text>
                       </g>
                     )}
                   </g>
@@ -424,42 +473,35 @@ export default function PanelBoard({ data, onBack }: { data: PlanData; onBack: (
                 x += dw;
                 return el;
               })}
-            </svg>
-          </div>
-        );
-      })}
-    </div>
-  );
+            </g>
+          );
+        })}
+      </svg>
+    ) };
+  };
 
   const specTable = (
-    <>
-      <table className="table" style={{ marginTop: 14 }}>
-        <thead><tr><th>Обозн.</th><th>Устройство</th><th>Номинал</th><th>Мод.</th><th>Рейка</th><th>Кабель / примечание</th><th>Нагрузка</th></tr></thead>
-        <tbody>
-          {spec.rows.map((r) => (
-            <tr key={r.device.id}>
-              <td><b>{r.device.tag || '—'}</b></td>
-              <td>{r.device.name}</td>
-              <td>{deviceRating(r.device)}</td>
-              <td className="num">{r.device.modules}</td>
-              <td>{r.rail}</td>
-              <td>{r.cable || r.device.note || '—'}</td>
-              <td className="num">{r.watts ? `${r.watts} Вт · ${r.amps.toFixed(1)} А` : '—'}</td>
-            </tr>
-          ))}
-          <tr>
-            <td colSpan={3}><b>Итого</b></td>
-            <td className="num"><b>{spec.totalModules}</b></td>
-            <td colSpan={3}>Корпус ≥ {spec.enclosure} мод. · резерв {spec.reserve} · шина N: {spec.nCount} · шина PE: {spec.peCount}</td>
+    <table className="table" style={{ marginTop: 0 }}>
+      <thead><tr><th>Обозн.</th><th>Устройство</th><th>Номинал</th><th>Мод.</th><th>Рейка</th><th>Кабель / примечание</th><th>Нагрузка</th></tr></thead>
+      <tbody>
+        {spec.rows.map((r) => (
+          <tr key={r.device.id}>
+            <td><b>{r.device.tag || '—'}</b></td>
+            <td>{r.device.name}</td>
+            <td>{deviceRating(r.device)}</td>
+            <td className="num">{r.device.modules}</td>
+            <td>{r.rail}</td>
+            <td>{r.cable || r.device.note || '—'}</td>
+            <td className="num">{r.watts ? `${r.watts} Вт · ${r.amps.toFixed(1)} А` : '—'}</td>
           </tr>
-        </tbody>
-      </table>
-      {spec.busbars.length > 0 && (
-        <div className="muted small" style={{ marginTop: 6 }}>
-          Гребёнка (шина-расчёска) 1P: {spec.busbars.map((b) => `${b.rail}: ${b.from}…${b.to} (${b.count} шт)`).join(' · ')}
-        </div>
-      )}
-    </>
+        ))}
+        <tr>
+          <td colSpan={3}><b>Итого</b></td>
+          <td className="num"><b>{spec.totalModules}</b></td>
+          <td colSpan={3}>Корпус ≥ {spec.enclosure} мод. · резерв {spec.reserve} · шина N: {spec.nCount} · шина PE: {spec.peCount}</td>
+        </tr>
+      </tbody>
+    </table>
   );
 
   const scheme = () => {
@@ -494,9 +536,9 @@ export default function PanelBoard({ data, onBack }: { data: PlanData; onBack: (
       );
     };
     return (
-      <svg viewBox={`0 0 ${W} ${H}`} width={W} height={H} style={{ maxWidth: '100%', height: 'auto', display: 'block', background: '#fff', border: '1px solid #d5dde6' }}>
-        <text x={X0} y={16} fontSize={12} fontWeight={700} fill="#1b2430">Однолинейная схема · {current?.name ?? 'Проект'}</text>
-        <text x={W - X0} y={16} fontSize={9} textAnchor="end" fill="#55636f">{new Date().toLocaleDateString('ru-RU')}</text>
+      <svg viewBox={`0 0 ${W} ${H}`} width={W} height={H} style={{ maxWidth: '100%', height: 'auto', display: 'block', margin: '0 auto', background: '#fff' }}>
+        <text x={X0} y={16} fontSize={12} fontWeight={700} fill="#1b2430">Однолинейная схема · {project}</text>
+        <text x={W - X0} y={16} fontSize={9} textAnchor="end" fill="#55636f">{dateStr}</text>
         <text x={cx(0) - boxW / 2} y={mainY - 6} fontSize={9} fill="#55636f">Ввод 230 В · L, N</text>
         {mainDev ? box(mainDev, cx(0) - boxW / 2, mainY, boxW, mainH) : <text x={cx(0) - boxW / 2} y={mainY + 18} fontSize={10} fill="#c0392b">Вводной автомат не задан</text>}
         {inline.map((d, i) => {
@@ -560,13 +602,13 @@ export default function PanelBoard({ data, onBack }: { data: PlanData; onBack: (
     </table>
   );
 
-  const rowFront = showFronts ? FRONT_H : 0;
+  const rowFront = showFronts ? STRIP_FRONT : 0;
   const rowTag = showTags ? 4.2 : 0;
   const rowAmp = showAmps ? 4.6 : 0;
   const rowIcon = showIcons ? 7.5 : 0;
   const rowName = showNames ? 8.5 : 0;
   const stripH = rowFront + rowTag + rowAmp + rowIcon + rowName + 1;
-  const maxStripW = paper.w - 16;
+  const maxStripW = paper.w - 28;
 
   const stripDev = (d: PanelDevice, x: number) => {
     const dw = d.modules * moduleW;
@@ -575,7 +617,7 @@ export default function PanelBoard({ data, onBack }: { data: PlanData; onBack: (
     const yTag = rowFront, yAmp = rowFront + rowTag, yIcon = rowFront + rowTag + rowAmp, yName = rowFront + rowTag + rowAmp + rowIcon;
     return (
       <g key={d.id} onClick={() => setSelId(d.id)}>
-        {showFronts && <g transform={`translate(${x} 0)`}><FrontG d={d} w={dw} h={FRONT_H} photo={photoFor(d)} /></g>}
+        {showFronts && <g transform={`translate(${x} 0)`}><FrontG d={d} w={dw} h={STRIP_FRONT} photo={photoFor(d)} /></g>}
         {showTags && d.kind !== 'space' && (
           <g><rect x={x + 0.4} y={yTag + 0.3} width={dw - 0.8} height={rowTag - 0.6} fill="#ffd200" stroke="#caa500" strokeWidth={0.2} /><text x={x + dw / 2} y={yTag + rowTag / 2 + 0.9} fontSize={2.4} fontWeight={700} fill="#1b2430" textAnchor="middle">{d.tag || '—'}</text></g>
         )}
@@ -606,25 +648,38 @@ export default function PanelBoard({ data, onBack }: { data: PlanData; onBack: (
     return out;
   };
 
-  const labelsView = (
-    <div className="pb-zoom" style={{ zoom }}>
-      <div className="pb-strips">
-        {strips().map((s) => {
-          let x = 0;
-          return (
-            <div key={s.key} className="pb-strip">
-              <div className="pb-strip-label pb-no-print">{s.label} · {s.w.toFixed(0)} мм · клик по прибору — выбрать и переименовать</div>
-              <svg viewBox={`0 0 ${s.w} ${stripH}`} width={`${s.w}mm`} height={`${stripH}mm`} style={{ display: 'block' }}>
-                <rect x={0} y={0} width={s.w} height={stripH} fill="#fff" stroke="#1b2430" strokeWidth={0.25} strokeDasharray="1.5 1" />
-                {s.devs.map((d) => { const el = stripDev(d, x); x += d.modules * moduleW; return el; })}
-              </svg>
-            </div>
-          );
-        })}
-        {strips().length === 0 && <p className="muted">Нет устройств — добавьте их на вкладке «Щиток».</p>}
+  const stripPages = () => {
+    const all = strips();
+    const budget = paper.h - 62;
+    const blockH = stripH + 8;
+    const pages: { key: string; label: string; w: number; devs: PanelDevice[] }[][] = [];
+    let cur: typeof all = [], used = 0;
+    for (const s of all) {
+      if (used + blockH > budget && cur.length) { pages.push(cur); cur = []; used = 0; }
+      cur.push(s); used += blockH;
+    }
+    if (cur.length) pages.push(cur);
+    if (!pages.length) pages.push([]);
+    return pages;
+  };
+
+  const stripSvg = (s: { key: string; label: string; w: number; devs: PanelDevice[] }) => {
+    let x = 0;
+    return (
+      <div key={s.key} className="pb-strip pb-cut">
+        <div className="pb-strip-label pb-no-print">{s.label} · {s.w.toFixed(0)} мм · клик по прибору — выбрать</div>
+        <svg viewBox={`0 0 ${s.w} ${stripH}`} width={`${s.w}mm`} height={`${stripH}mm`} style={{ display: 'block' }}>
+          <rect x={0} y={0} width={s.w} height={stripH} fill="#fff" stroke="#1b2430" strokeWidth={0.25} strokeDasharray="1.5 1" />
+          {s.devs.map((d) => { const el = stripDev(d, x); x += d.modules * moduleW; return el; })}
+        </svg>
       </div>
-    </div>
-  );
+    );
+  };
+
+  const pages = stripPages();
+  const elev = elevation();
+  const boardSheetCount = 2;
+  const schemeSheetCount = 1;
 
   const ampOptions = sel ? (sel.kind === 'rcd' ? RCDS : BREAKER_OPTIONS) : BREAKER_OPTIONS;
   const ampsList = sel && !ampOptions.includes(sel.amps) ? [sel.amps, ...ampOptions] : ampOptions;
@@ -640,10 +695,10 @@ export default function PanelBoard({ data, onBack }: { data: PlanData; onBack: (
           <linearGradient id="pb-lever" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stopColor="#7a7e85" /><stop offset="0.45" stopColor="#4a4d53" /><stop offset="1" stopColor="#2c2f34" /></linearGradient>
         </defs>
       </svg>
-      <style>{CSS + `@media print { @page { size: ${tab === 'labels' ? `${paper.w}mm ${paper.h}mm` : tab === 'scheme' ? 'A4 landscape' : 'A4 portrait'}; margin: ${tab === 'labels' ? '8mm' : '10mm'}; } }`}</style>
+      <style>{CSS + `@media print { @page { size: ${paper.w}mm ${paper.h}mm; margin: 0; } }`}</style>
       <div className="topbar pb-no-print">
         <button className="btn" onClick={onBack}>← Редактор</button>
-        <div className="title">Щит · {current?.name ?? 'Проект'}</div>
+        <div className="title">Щит · {project}</div>
         <div className="spacer" />
         <button className={tab === 'board' ? 'btn mini active' : 'btn mini'} onClick={() => setTab('board')}>Щиток</button>
         <button className={tab === 'scheme' ? 'btn mini active' : 'btn mini'} onClick={() => setTab('scheme')}>Схема расключения</button>
@@ -654,29 +709,52 @@ export default function PanelBoard({ data, onBack }: { data: PlanData; onBack: (
         <div className="calc-body" style={{ flex: 1 }}>
           {tab === 'board' && (
             <div className="pb-print">
-              <div className="pb-print-h">{current?.name ?? 'Проект'} · Щиток · {spec.totalModules} мод. · корпус ≥ {spec.enclosure} мод.</div>
-              {board}
-              {mmBoard}
-              {specTable}
+              <div className="pb-only-screen">
+                {board}
+                <div className="pb-print-h" style={{ marginTop: 16 }}>Спецификация и расключение</div>
+                {specTable}
+                {connTable}
+              </div>
+              <div className="pb-only-print">
+                <Sheet title="Щиток · фасад" sub={`${spec.totalModules} мод. · корпус ≥ ${spec.enclosure} мод. · реек ${panel.rails.length}`} scale={`1:${elev.den}`} no={1} count={boardSheetCount}>{elev.node}</Sheet>
+                <Sheet title="Щиток · спецификация и расключение" sub={`N: ${spec.nCount} · PE: ${spec.peCount} · резерв ${spec.reserve}`} scale="—" no={2} count={boardSheetCount}>
+                  <div style={{ width: '100%' }}>{specTable}{connTable}</div>
+                </Sheet>
+              </div>
+              {spec.warnings.length > 0 && (
+                <div className="card warn-card pb-no-print" style={{ marginTop: 14 }}>
+                  <h2>Предупреждения щита ({spec.warnings.length})</h2>
+                  <ul>{spec.warnings.map((w, i) => <li key={i}>{w}</li>)}</ul>
+                </div>
+              )}
             </div>
           )}
           {tab === 'scheme' && (
             <div className="pb-print">
-              <div className="pb-print-h">{current?.name ?? 'Проект'} · Схема расключения</div>
-              {scheme()}
-              {connTable}
+              <div className="pb-only-screen">
+                <div className="pb-print-h">{project} · Схема расключения</div>
+                {scheme()}
+                {connTable}
+              </div>
+              <div className="pb-only-print">
+                <Sheet title="Схема расключения" sub={`линий ${calcs.length} · УЗО ${groups.length}`} scale="б/м" no={1} count={schemeSheetCount}>
+                  <div style={{ width: '100%' }}>{scheme()}{connTable}</div>
+                </Sheet>
+              </div>
             </div>
           )}
           {tab === 'labels' && (
             <div className="pb-print">
-              <div className="pb-print-h">Маркировка · {paper.label} · модуль {moduleW} мм · печать 1:1</div>
-              {labelsView}
-            </div>
-          )}
-          {spec.warnings.length > 0 && (
-            <div className="card warn-card pb-no-print" style={{ marginTop: 14 }}>
-              <h2>Предупреждения щита ({spec.warnings.length})</h2>
-              <ul>{spec.warnings.map((w, i) => <li key={i}>{w}</li>)}</ul>
+              <div className="pb-zoom" style={{ zoom }}>
+                {pages.map((pg, pi) => (
+                  <Sheet key={pi} title="Маркировка · лента" sub={`${paper.label} · модуль ${moduleW} мм · печать 1:1 · лист ${pi + 1}/${pages.length}`} scale="1:1" no={pi + 1} count={pages.length}>
+                    <div className="pb-strips" style={{ width: '100%' }}>
+                      {pg.map(stripSvg)}
+                      {pg.length === 0 && <p className="muted">Нет устройств — добавьте их на вкладке «Щиток».</p>}
+                    </div>
+                  </Sheet>
+                ))}
+              </div>
             </div>
           )}
         </div>
@@ -721,13 +799,13 @@ export default function PanelBoard({ data, onBack }: { data: PlanData; onBack: (
                 <button className="btn mini danger" onClick={() => setPhoto(photoKey, '')}>Убрать</button>
               </div>
               <input ref={photoFileRef} type="file" accept="image/*" style={{ display: 'none' }} onChange={onPhotoFile} />
-              <div className="muted small">Да: скачайте PNG/JPG автомата с сайта производителя и загрузите — он встанет вместо схемы и напечатается 1:1. Можно и вставить ссылку. Фото хранится в библиотеке браузера.</div>
+              <div className="muted small">Фото с сайта производителя подставляется вместо схемы и печатается 1:1. Хранится в библиотеке браузера.</div>
 
               <div className="pb-side-h">Новое устройство</div>
               <select value={addKind} onChange={(e) => setAddKind(e.target.value as PanelDeviceKind)}>
                 {PANEL_KIND_INFO.map((k) => <option key={k.kind} value={k.kind}>{k.label}</option>)}
               </select>
-              <div className="muted small">{panelKindInfo(addKind).modules} мод. · добавляется кнопкой «+ устройство» на рейке. Перетаскивайте устройства мышью между рейками.</div>
+              <div className="muted small">{panelKindInfo(addKind).modules} мод. · добавляется кнопкой «+ устройство» на рейке.</div>
               {sel ? (
                 <div className="form-col" key={sel.id} style={{ marginTop: 10 }}>
                   <div className="pb-side-h">Устройство · {deviceRating(sel)}</div>
@@ -790,17 +868,15 @@ export default function PanelBoard({ data, onBack }: { data: PlanData; onBack: (
                   </label>
                   <button className="btn danger" onClick={() => removeDevice(sel.id)}>Удалить устройство</button>
                 </div>
-              ) : <p className="muted" style={{ marginTop: 10 }}>Кликните устройство на рейке или на ленте, чтобы изменить его параметры и надпись.</p>}
+              ) : <p className="muted" style={{ marginTop: 10 }}>Кликните устройство на рейке или на ленте, чтобы изменить параметры и надпись.</p>}
             </>
           )}
           {tab === 'scheme' && (
             <>
               <h3>Схема расключения</h3>
-              <div className="muted small">Однолинейная схема строится по расстановке щитка: ввод → УЗИП/реле/счётчик (если есть) → УЗО и дифавтоматы → автоматы линий. Таблица ниже — что откуда подключать (L, N, PE).</div>
-              <div className="pb-side-h">Как читать</div>
-              <div className="muted small">Цветная полоса устройства = цвет линии на плане. Под каждым автоматом — надпись (или имя линии), кабель, мощность и ток. Печать — альбомный A4.</div>
+              <div className="muted small">Однолинейная схема по расстановке щитка: ввод → УЗИП/реле/счётчик → УЗО и дифавтоматы → автоматы линий. Таблица — что откуда подключать (L, N, PE).</div>
               <div className="pb-side-h">Группировка</div>
-              <div className="muted small">Чтобы посадить несколько автоматов под одно УЗО: на вкладке «Щиток» удалите лишние УЗО и у каждого автомата выберите общее «Питание через УЗО».</div>
+              <div className="muted small">Несколько автоматов под одно УЗО: на «Щиток» удалите лишние УЗО и у каждого автомата выберите общее «Питание через УЗО».</div>
             </>
           )}
           {tab === 'labels' && (
@@ -831,7 +907,7 @@ export default function PanelBoard({ data, onBack }: { data: PlanData; onBack: (
                   {[1, 2, 3].map((z) => <option key={z} value={z}>×{z}</option>)}
                 </select>
               </label>
-              <div className="muted small">Лента печатается 1:1 в мм. В диалоге печати поставьте масштаб 100% (не «вписать») и поля «как в странице» — тогда лента ляжет точно в размер. Клик по прибору на ленте выделяет его: надпись меняется в «Щиток» → «Надпись на ленте/схеме».</div>
+              <div className="muted small">Лента 1:1 в мм, режется по листам с метками реза. Поля листа 10 мм заданы самим листом. В диалоге печати: масштаб 100%, поля «нет» (отступ уже в листе). Клик по прибору — выбрать и переименовать.</div>
             </>
           )}
         </div>
