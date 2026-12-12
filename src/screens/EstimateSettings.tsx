@@ -10,7 +10,6 @@ import { useAppStore } from '../state/store';
 const inp: React.CSSProperties = { width: 110, padding: '4px 7px', fontSize: 13 };
 const panel: React.CSSProperties = { width: 300, flex: '0 0 300px', padding: 14, background: 'var(--surface,#fff)', borderRight: '1px solid #d9d2c4', overflowY: 'auto' };
 const tabBtn = (a: boolean): React.CSSProperties => ({ padding: '7px 14px', borderRadius: 8, border: a ? '1px solid #c2622c' : '1px solid #d9d2c4', background: a ? 'rgba(194,98,44,.12)' : '#fff', cursor: 'pointer', fontWeight: 600, fontSize: 13 });
-const badge = (t: string): React.CSSProperties => ({ fontSize: 10, fontWeight: 700, padding: '1px 7px', borderRadius: 10, background: t === 'своя' ? '#e8f0fb' : t === 'общая' ? '#efe9dd' : '#f1f3f5', color: t === 'своя' ? '#1f6fb2' : t === 'общая' ? '#c2622c' : '#8a94a0' });
 const saveJson = (name: string, obj: unknown) => {
   const a = document.createElement('a');
   a.href = URL.createObjectURL(new Blob([JSON.stringify(obj, null, 2)], { type: 'application/json' }));

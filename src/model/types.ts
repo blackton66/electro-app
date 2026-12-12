@@ -42,8 +42,15 @@ export interface ProjectSettings {
   routeMode: RouteMode; routeCellMm: number; newWallThicknessMm: number; newWallType: WallType; minRoomAreaM2: number;
   warnTransit?: boolean; snapCenter?: boolean;
 }
+export type PanelDeviceKind = 'main' | 'breaker' | 'rcd' | 'diff' | 'spd' | 'relay' | 'meter' | 'terminal' | 'space';
+export interface PanelDevice { id: string; kind: PanelDeviceKind; tag: string; name: string; modules: number; amps: number; poles: number; ma: number; circuitId: string; groupId: string; note: string; }
+export interface PanelRail { id: string; name: string; devices: PanelDevice[]; }
+export interface PanelConfig {
+  rowModules: number; rails: PanelRail[]; mainA: number; mainManual: boolean;
+  labelW: number; labelH: number; labelFont: number; labelCable: boolean; labelLoad: boolean; updatedAt: number;
+}
 export interface PlanData {
   walls: Wall[]; openings: Opening[]; rooms: Room[]; points: ElecPoint[]; circuits: Circuit[]; links: Link[];
-  routing: RoutingResult | null; settings: ProjectSettings; estimate?: Estimate;
+  routing: RoutingResult | null; settings: ProjectSettings; estimate?: Estimate; panel?: PanelConfig;
 }
 export interface ProjectFile { id: string; name: string; address: string; objectType: string; createdAt: number; updatedAt: number; data: PlanData; }

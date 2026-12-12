@@ -1,7 +1,6 @@
 import { useMemo, useRef, useState } from 'react';
 import type { ProjectFile } from '../model/types';
 import { useAppStore } from '../state/store';
-import { buildDemoProject } from '../state/demo';
 import { BUILD } from '../model/constants';
 import { useEstimateConfig } from '../state/estimateStore';
 import { useTelegram } from '../state/telegram';
@@ -50,11 +49,6 @@ export default function ProjectsList() {
     await openProject(await createProject(name.trim(), addr.trim(), type));
     setName(''); setAddr('');
   };
-  const demo = async () => {
-    const p = buildDemoProject();
-    await importProject(p);
-    await openProject(p.id);
-  };
 
   return (
     <div className="page">
@@ -66,7 +60,6 @@ export default function ProjectsList() {
         </div>
         <div className="spacer" />
         <button className="btn" onClick={() => setSettings(true)}>Смета по умолчанию</button>
-        <button className="btn primary" onClick={() => void demo()}>Открыть демо-проект</button>
       </header>
 
       <div className="card">
@@ -140,7 +133,7 @@ export default function ProjectsList() {
             })}
           </tbody>
         </table>
-        {shown.length === 0 && <p className="muted">{projects.length === 0 ? 'Пока пусто. Создайте проект, откройте демо или импортируйте файл.' : 'Ничего не найдено — измените поиск или фильтр.'}</p>}
+        {shown.length === 0 && <p className="muted">{projects.length === 0 ? 'Пока пусто. Создайте проект или импортируйте файл.' : 'Ничего не найдено — измените поиск или фильтр.'}</p>}
       </div>
       <div className="muted small" style={{ textAlign: 'center', paddingBottom: 24 }}>сборка {BUILD} · данные хранятся локально в браузере (IndexedDB)</div>
       {lastDeleted && (

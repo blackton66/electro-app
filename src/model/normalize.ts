@@ -1,8 +1,37 @@
-import type { Circuit, CircuitType, ElecPoint, Link, Opening, PlanData, ProjectSettings, Room, RoomKind, RouteMode, Wall } from './types';
+import type { Circuit, CircuitType, ElecPoint, Link, Opening, PanelConfig, PanelDeviceKind, PanelRail, PlanData, ProjectSettings, Room, RoomKind, RouteMode, Wall } from './types';
 import { newId, resizeKeys } from './helpers';
 import { circuitInfo, kindInfo } from './constants';
 import { migrateWalls, rebindPoints, wallLen, weldWalls } from '../geometry/walls';
 import { autoRooms, roomsNearPoint } from '../geometry/rooms';
+
+const PANEL_KIND_SET: PanelDeviceKind[] = ['main', 'breaker', 'rcd', 'diff', 'spd', 'relay', 'meter', 'terminal', 'space'];
+function normalizePanel(p: PanelConfig | undefined): PanelConfig | undefined {
+  if (!p || !Array.isArray(p.rails)) return undefined;
+  const rails: PanelRail[] = p.rails.filter(Boolean).map((r, i) => ({
+    id: r.id || newId(),
+    name: r.name || `Рейка ${i + 1}`,
+    devices: (r.devices ?? []).filter(Boolean).map((d) => ({
+      id: d.id || newId(),
+      kind: PANEL_KIND_SET.includes(d.kind) ? d.kind : 'breaker',
+      tag: String(d.tag ?? ''), name: String(d.name ?? ''),
+      modules: Math.min(6, Math.max(1, Math.round(Number(d.modules) || 1))),
+      amps: Math.max(0, Number(d.amps) || 0),
+      poles: Math.min(4, Math.max(1, Math.round(Number(d.poles) || 1))),
+      ma: Math.max(0, Number(d.ma) || 0),
+      circuitId: String(d.circuitId ?? ''), groupId: String(d.groupId ?? ''), note: String(d.note ?? ''),
+    })),
+  }));
+  return {
+    rowModules: Math.min(54, Math.max(6, Math.round(Number(p.rowModules) || 12))),
+    rails,
+    mainA: Math.max(0, Number(p.mainA) || 0), mainManual: Boolean(p.mainManual),
+    labelW: Math.min(60, Math.max(10, Number(p.labelW) || 18)),
+    labelH: Math.min(40, Math.max(6, Number(p.labelH) || 12)),
+    labelFont: Math.min(14, Math.max(5, Number(p.labelFont) || 7)),
+    labelCable: p.labelCable !== false, labelLoad: p.labelLoad !== false,
+    updatedAt: Number(p.updatedAt) || Date.now(),
+  };
+}
 
 export function normalizePlanData(d: Partial<PlanData> | undefined): PlanData {
   const s = d ?? {};
@@ -21,7 +50,7 @@ export function normalizePlanData(d: Partial<PlanData> | undefined): PlanData {
   settings.minRoomAreaM2 = Math.min(20, Math.max(0.3, Number(settings.minRoomAreaM2) || 1.5));
   settings.routeMode = (['boxes', 'direct', 'manual'].includes(settings.routeMode) ? settings.routeMode : 'boxes') as RouteMode;
 
-  let rooms: Room[] = (s.rooms ?? []).filter(Boolean).map((r) => ({ heightMm: settings.ceilingMm, kind: 'living' as RoomKind, ...r }));
+  let rooms: Room[] = (s.rooms ?? []).filter(Boolean).map((r) => ({ ...{ heightMm: settings.ceilingMm, kind: 'living' as RoomKind }, ...r }));
   const raw: Wall[] = migrateWalls(rooms, s.walls).filter(Boolean).map((w) => ({
     ...w,
     type: w.type === 'bearing' ? 'bearing' : 'partition',
@@ -35,9 +64,12 @@ export function normalizePlanData(d: Partial<PlanData> | undefined): PlanData {
     (s.points ?? []).filter(Boolean).map((p) => {
       const info = kindInfo(p.kind);
       const m: ElecPoint = {
-        switchId: '', switchPost: 0, key: 1, posts: 1, postKeys: [1], postKinds: [], postCircuits: [],
-        auto: false, circuitId: '', wallId: '', along: 0, roomId: '',
-        name: info.label, powerW: info.power, heightMm: info.height, ...p,
+        ...{
+          switchId: '', switchPost: 0, key: 1, posts: 1, postKeys: [1], postKinds: [], postCircuits: [],
+          auto: false, circuitId: '', wallId: '', along: 0, roomId: '',
+          name: info.label, powerW: info.power, heightMm: info.height,
+        },
+        ...p,
       };
       m.x = Math.round(Number(m.x) || 0);
       m.y = Math.round(Number(m.y) || 0);
@@ -63,8 +95,11 @@ export function normalizePlanData(d: Partial<PlanData> | undefined): PlanData {
     const type = (c.type ?? 'socket') as CircuitType;
     const info = circuitInfo(type);
     const m: Circuit = {
-      id: c.id || newId(), name: c.name || `Линия ${i + 1}`, type, panelId: c.panelId ?? '',
-      ks: info.ks, rcd: info.rcd, cableType: info.weak ? 'UTP cat5e' : '', breakerA: null, ...c,
+      ...{
+        id: c.id || newId(), name: c.name || `Линия ${i + 1}`, type, panelId: c.panelId ?? '',
+        ks: info.ks, rcd: info.rcd, cableType: info.weak ? 'UTP cat5e' : '', breakerA: null,
+      },
+      ...c,
     };
     if (!Number.isFinite(m.ks)) m.ks = info.ks;
     m.ks = Math.min(1, Math.max(0.05, m.ks));
@@ -111,5 +146,5 @@ export function normalizePlanData(d: Partial<PlanData> | undefined): PlanData {
     if (!changed) break;
   }
 
-  return { walls, openings, rooms, points, circuits, links, routing: s.routing ?? null, settings };
+  return { walls, openings, rooms, points, circuits, links, routing: s.routing ?? null, settings, panel: normalizePanel(s.panel) };
 }

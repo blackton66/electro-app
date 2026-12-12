@@ -1,5 +1,5 @@
 import type { CircuitType, PointKind, RoomKind, RouteMode, WallType } from './types';
-export const BUILD = 'v53-mask-lanes';
+export const BUILD = 'v55-ts-clean';
 export const WALL_KINDS: PointKind[] = ['socket', 'switch', 'weak', 'bra', 'panel'];
 export const WET_KINDS: RoomKind[] = ['bath', 'wc'];
 export const BREAKER_OPTIONS = [6, 10, 16, 20, 25, 32, 40, 50, 63];

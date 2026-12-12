@@ -11,6 +11,7 @@ import { useAppStore } from '../state/store';
 import PlanSvg, { type LabelFilter } from '../ui/PlanSvg';
 import PrintSheet from '../ui/PrintSheet';
 import Calc from './Calc';
+import PanelBoard from './PanelBoard';
 
 const DEFAULT_BUNDLE_GAP = 20;
 const DEFAULT_LINE_WIDTH = 1.5;
@@ -56,7 +57,7 @@ export default function Editor() {
   const [tool, setTool] = useState<Tool>('select');
   const [sel, setSel] = useState<{ type: 'room' | 'point' | 'circuit' | 'wall' | 'opening' | 'link'; id: string } | null>(null);
   const [editLinkId, setEditLinkId] = useState<string | null>(null);
-  const [view, setView] = useState<'edit' | 'calc'>('edit');
+  const [view, setView] = useState<'edit' | 'calc' | 'panel'>('edit');
   const [cName, setCName] = useState('');
   const [cType, setCType] = useState<CircuitType>('socket');
   const [autoRecalc, setAutoRecalc] = useState(true);
@@ -262,6 +263,7 @@ export default function Editor() {
 
   if (!current) return null;
   if (view === 'calc') return <Calc data={current.data} onBack={() => setView('edit')} />;
+  if (view === 'panel') return <PanelBoard data={current.data} onBack={() => setView('edit')} />;
 
   const recalc = () => { try { updateCurrent((p) => withRouting(p)); } catch (e) { alert('Ошибка расчета: ' + (e instanceof Error ? e.message : String(e))); } };
   const clearRoutes = () => {
@@ -323,6 +325,7 @@ export default function Editor() {
         <button className="btn" onClick={makeRooms}>Комнаты из стен</button>
         <button className="btn primary" onClick={recalc}>Рассчитать трассы</button>
         <button className="btn" onClick={() => setPrintOpen(true)}>Печать плана</button>
+        <button className="btn" onClick={() => setView('panel')}>Щит</button>
         <button className="btn" onClick={() => setView('calc')}>Расчёты и смета{warnCount ? ` (${warnCount})` : ''}</button>
         <button className="btn" onClick={() => void saveCurrent()}>Сохранить</button>
       </div>
