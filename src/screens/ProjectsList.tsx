@@ -1,0 +1,154 @@
+import { useMemo, useRef, useState } from 'react';
+import type { ProjectFile } from '../model/types';
+import { useAppStore } from '../state/store';
+import { buildDemoProject } from '../state/demo';
+import { BUILD } from '../model/constants';
+import { useEstimateConfig } from '../state/estimateStore';
+import { useTelegram } from '../state/telegram';
+import EstimateSettings from './EstimateSettings';
+
+export default function ProjectsList() {
+  const projects = useAppStore((s) => s.projects);
+  const createProject = useAppStore((s) => s.createProject);
+  const openProject = useAppStore((s) => s.openProject);
+  const deleteProject = useAppStore((s) => s.deleteProject);
+  const restoreDeleted = useAppStore((s) => s.restoreDeleted);
+  const lastDeleted = useAppStore((s) => s.lastDeleted);
+  const importProject = useAppStore((s) => s.importProject);
+  const cfg = useEstimateConfig((s) => s.cfg);
+  const recipients = useTelegram((s) => s.recipients);
+  const [settings, setSettings] = useState(false);
+  const [name, setName] = useState('');
+  const [addr, setAddr] = useState('');
+  const [type, setType] = useState('Квартира');
+  const [q, setQ] = useState('');
+  const [sort, setSort] = useState<'updated' | 'name' | 'size'>('updated');
+  const [filter, setFilter] = useState('Все');
+  const fileRef = useRef<HTMLInputElement>(null);
+
+  const types = useMemo(() => ['Все', ...Array.from(new Set(projects.map((p) => p.objectType || 'Другое')))], [projects]);
+  const shown = useMemo(() => {
+    const needle = q.trim().toLowerCase();
+    const list = projects.filter((p) => (filter === 'Все' || (p.objectType || 'Другое') === filter) &&
+      (!needle || p.name.toLowerCase().includes(needle) || (p.address ?? '').toLowerCase().includes(needle)));
+    return [...list].sort((a, b) => sort === 'name' ? a.name.localeCompare(b.name, 'ru')
+      : sort === 'size' ? (b.data.points.length + b.data.walls.length) - (a.data.points.length + a.data.walls.length)
+      : b.updatedAt - a.updatedAt);
+  }, [projects, q, sort, filter]);
+
+  if (settings) return <EstimateSettings onBack={() => setSettings(false)} />;
+
+  const download = (p: ProjectFile) => {
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([JSON.stringify(p, null, 2)], { type: 'application/json' }));
+    a.download = `${p.name}.json`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1500);
+  };
+  const create = async () => {
+    if (!name.trim()) { alert('Укажите название'); return; }
+    await openProject(await createProject(name.trim(), addr.trim(), type));
+    setName(''); setAddr('');
+  };
+  const demo = async () => {
+    const p = buildDemoProject();
+    await importProject(p);
+    await openProject(p.id);
+  };
+
+  return (
+    <div className="page">
+      <header className="hero">
+        <div className="hero-mark">⚡</div>
+        <div>
+          <h1>ElectroCalc</h1>
+          <p className="muted">План помещений · стены и проёмы · автотрассы кабелей · щит, смета и отправка заказчику</p>
+        </div>
+        <div className="spacer" />
+        <button className="btn" onClick={() => setSettings(true)}>Смета по умолчанию</button>
+        <button className="btn primary" onClick={() => void demo()}>Открыть демо-проект</button>
+      </header>
+
+      <div className="card">
+        <div className="row-between">
+          <h2>Общие настройки сметы</h2>
+          <button className="btn" onClick={() => setSettings(true)}>Редактировать</button>
+        </div>
+        <div className="muted small">
+          Заданы цены: {Object.keys(cfg.prices).length} материалов и {Object.keys(cfg.workPrices).length} работ · общих строк: {cfg.custom.length} ·
+          наценка {cfg.markupPercent}% · работы ×{cfg.laborK.toFixed(2)} · НДС {cfg.vatPercent}% · получателей Telegram: {recipients.length}.
+          Эти значения применяются ко всем заказам; в заказе их можно переопределить под конкретный запрос.
+        </div>
+      </div>
+
+      <div className="card">
+        <h2>Новый проект</h2>
+        <div className="form-row">
+          <label>Название<input value={name} onChange={(e) => setName(e.target.value)} placeholder="Квартира на Монтажной" /></label>
+          <label>Адрес<input value={addr} onChange={(e) => setAddr(e.target.value)} placeholder="ул. Монтажная, 12" /></label>
+          <label>Тип объекта
+            <select value={type} onChange={(e) => setType(e.target.value)}>
+              {['Квартира', 'Коттедж', 'Офис', 'Магазин', 'Другое'].map((t) => <option key={t}>{t}</option>)}
+            </select>
+          </label>
+          <button className="btn primary" onClick={() => void create()}>Создать и открыть</button>
+        </div>
+      </div>
+
+      <div className="card">
+        <div className="row-between list-toolbar">
+          <h2>Проекты ({shown.length}{shown.length !== projects.length ? ` из ${projects.length}` : ''})</h2>
+          <div className="actions">
+            <input className="search" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Поиск по названию и адресу" />
+            <select value={filter} onChange={(e) => setFilter(e.target.value)}>{types.map((t) => <option key={t}>{t}</option>)}</select>
+            <select value={sort} onChange={(e) => setSort(e.target.value as 'updated' | 'name' | 'size')}>
+              <option value="updated">Сначала изменённые</option>
+              <option value="name">По названию</option>
+              <option value="size">По объёму плана</option>
+            </select>
+            <input ref={fileRef} type="file" accept=".json" style={{ display: 'none' }} onChange={async (e) => {
+              const f = e.target.files?.[0]; if (!f) return;
+              try { const p = JSON.parse(await f.text()) as ProjectFile; await importProject(p); await openProject(p.id); }
+              catch { alert('Файл не читается: ожидался JSON проекта ElectroCalc'); }
+              e.target.value = '';
+            }} />
+            <button className="btn" onClick={() => fileRef.current?.click()}>Импорт JSON</button>
+          </div>
+        </div>
+        <table className="table">
+          <thead><tr><th>Название</th><th>Тип</th><th>Стены / точки / линии</th><th>Трассы</th><th>Смета</th><th>Изменён</th><th /></tr></thead>
+          <tbody>
+            {shown.map((p) => {
+              const local = p.data.estimate;
+              const overrides = (Object.keys(local?.prices ?? {}).length + Object.keys(local?.workPrices ?? {}).length +
+                Object.keys(local?.buy ?? {}).length + Object.keys(local?.workBuy ?? {}).length + (local?.custom?.length ?? 0) + (local?.hidden?.length ?? 0));
+              return (
+                <tr key={p.id}>
+                  <td><b>{p.name}</b>{p.address ? <div className="muted small">{p.address}</div> : null}</td>
+                  <td>{p.objectType}</td>
+                  <td className="num">{p.data.walls.length} / {p.data.points.length} / {p.data.circuits.length}</td>
+                  <td>{p.data.routing ? <span className="tag ok">{p.data.routing.segments.length} участков</span> : <span className="tag">не рассчитаны</span>}</td>
+                  <td>{overrides ? <span className="tag">{overrides} правок</span> : <span className="muted small">общая</span>}</td>
+                  <td className="num">{new Date(p.updatedAt).toLocaleString('ru-RU')}</td>
+                  <td className="actions">
+                    <button className="btn primary" onClick={() => void openProject(p.id)}>Открыть</button>
+                    <button className="btn" onClick={() => download(p)}>Экспорт</button>
+                    <button className="btn danger" onClick={() => { if (confirm(`Удалить "${p.name}"? Действие можно отменить.`)) void deleteProject(p.id); }}>Удалить</button>
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+        {shown.length === 0 && <p className="muted">{projects.length === 0 ? 'Пока пусто. Создайте проект, откройте демо или импортируйте файл.' : 'Ничего не найдено — измените поиск или фильтр.'}</p>}
+      </div>
+      <div className="muted small" style={{ textAlign: 'center', paddingBottom: 24 }}>сборка {BUILD} · данные хранятся локально в браузере (IndexedDB)</div>
+      {lastDeleted && (
+        <div className="toast">
+          <span>Проект «{lastDeleted.name}» удалён.</span>
+          <button className="btn mini" onClick={() => void restoreDeleted()}>Вернуть</button>
+        </div>
+      )}
+    </div>
+  );
+}
