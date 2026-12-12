@@ -43,7 +43,7 @@ export interface ProjectSettings {
   warnTransit?: boolean; snapCenter?: boolean;
 }
 export type PanelDeviceKind = 'main' | 'breaker' | 'rcd' | 'diff' | 'spd' | 'relay' | 'meter' | 'terminal' | 'space';
-export interface PanelDevice { id: string; kind: PanelDeviceKind; tag: string; name: string; modules: number; amps: number; poles: number; ma: number; circuitId: string; groupId: string; note: string; }
+export interface PanelDevice { id: string; kind: PanelDeviceKind; tag: string; name: string; modules: number; amps: number; poles: number; ma: number; circuitId: string; groupId: string; note: string; icon: string; }
 export interface PanelRail { id: string; name: string; devices: PanelDevice[]; }
 export interface PanelConfig {
   rowModules: number; rails: PanelRail[]; mainA: number; mainManual: boolean;

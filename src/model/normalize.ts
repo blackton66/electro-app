@@ -19,6 +19,7 @@ function normalizePanel(p: PanelConfig | undefined): PanelConfig | undefined {
       poles: Math.min(4, Math.max(1, Math.round(Number(d.poles) || 1))),
       ma: Math.max(0, Number(d.ma) || 0),
       circuitId: String(d.circuitId ?? ''), groupId: String(d.groupId ?? ''), note: String(d.note ?? ''),
+      icon: String(d.icon ?? ''),
     })),
   }));
   return {

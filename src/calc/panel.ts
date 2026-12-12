@@ -18,9 +18,62 @@ export const PANEL_KIND_INFO: { kind: PanelDeviceKind; label: string; modules: n
 ];
 export const panelKindInfo = (k: PanelDeviceKind) => PANEL_KIND_INFO.find((x) => x.kind === k) ?? PANEL_KIND_INFO[1];
 
+export const PANEL_ICONS: { id: string; label: string }[] = [
+  { id: 'auto', label: 'Авто (по имени)' },
+  { id: 'power', label: 'Ввод / питание' },
+  { id: 'socket', label: 'Розетка' },
+  { id: 'light', label: 'Свет / лампа' },
+  { id: 'stove', label: 'Варочная панель' },
+  { id: 'oven', label: 'Духовка' },
+  { id: 'washer', label: 'Стиральная машина' },
+  { id: 'dish', label: 'Посудомойка' },
+  { id: 'fridge', label: 'Холодильник' },
+  { id: 'ac', label: 'Кондиционер' },
+  { id: 'boiler', label: 'Бойлер / котёл' },
+  { id: 'floor', label: 'Тёплый пол' },
+  { id: 'pump', label: 'Насос' },
+  { id: 'fan', label: 'Вытяжка / вентиляция' },
+  { id: 'micro', label: 'Микроволновка' },
+  { id: 'tv', label: 'ТВ / слаботочка' },
+  { id: 'bell', label: 'Звонок / домофон' },
+  { id: 'shield', label: 'УЗО / защита' },
+  { id: 'bolt', label: 'УЗИП / молния' },
+  { id: 'gauge', label: 'Реле / прибор' },
+  { id: 'meter', label: 'Счётчик' },
+  { id: 'none', label: 'Без иконки' },
+];
+
+export function guessIcon(name: string, kind: PanelDeviceKind): string {
+  if (kind === 'main') return 'power';
+  if (kind === 'rcd' || kind === 'diff') return 'shield';
+  if (kind === 'terminal') return 'tv';
+  if (kind === 'spd') return 'bolt';
+  if (kind === 'relay') return 'gauge';
+  if (kind === 'meter') return 'meter';
+  if (kind === 'space') return 'none';
+  const n = name.toLowerCase();
+  if (/вароч|плит/.test(n)) return 'stove';
+  if (/духов/.test(n)) return 'oven';
+  if (/стирал/.test(n)) return 'washer';
+  if (/посудом/.test(n)) return 'dish';
+  if (/холодиль/.test(n)) return 'fridge';
+  if (/кондицион|сплит/.test(n)) return 'ac';
+  if (/бойлер|котел|котёл|водонагр/.test(n)) return 'boiler';
+  if (/тёплый пол|теплый пол|подогрев/.test(n)) return 'floor';
+  if (/насос/.test(n)) return 'pump';
+  if (/вытяж|вентиля/.test(n)) return 'fan';
+  if (/микроволн|свч/.test(n)) return 'micro';
+  if (/тв|телев|слаботоч|интернет|утп|utp/.test(n)) return 'tv';
+  if (/свет|люстр|освещ|ламп|бра/.test(n)) return 'light';
+  if (/звонок|домофон/.test(n)) return 'bell';
+  if (/розетк/.test(n)) return 'socket';
+  return 'socket';
+}
+export const iconOf = (d: PanelDevice): string => (d.icon && d.icon !== 'auto' ? d.icon : guessIcon(d.name, d.kind));
+
 export function makeDevice(kind: PanelDeviceKind, patch: Partial<PanelDevice> = {}): PanelDevice {
   const info = panelKindInfo(kind);
-  return { id: newId(), kind, tag: '', name: info.label, modules: info.modules, amps: info.amps, poles: info.poles, ma: info.ma, circuitId: '', groupId: '', note: '', ...patch };
+  return { id: newId(), kind, tag: '', name: info.label, modules: info.modules, amps: info.amps, poles: info.poles, ma: info.ma, circuitId: '', groupId: '', note: '', icon: '', ...patch };
 }
 
 export const deviceRating = (d: PanelDevice): string => {
@@ -54,23 +107,23 @@ export function autoPanel(data: PlanData, calcs: CircuitCalc[]): PanelConfig {
   const demand = Math.ceil(calcs.reduce((s, c) => s + c.currentA, 0) * 0.8);
   const mainAuto = nextBreaker(demand);
   const mainA = prev?.mainManual && prev.mainA > 0 ? prev.mainA : mainAuto;
-  const devices: PanelDevice[] = [makeDevice('main', { tag: 'VA1', name: 'Ввод', amps: mainA })];
+  const devices: PanelDevice[] = [makeDevice('main', { tag: 'VA1', name: 'Ввод', amps: mainA, icon: 'power' })];
   let qf = 0, wd = 0, sl = 0;
   for (const c of calcs) {
     if (c.circuit.type === 'weak') {
       sl++;
-      devices.push(makeDevice('terminal', { tag: `SL${sl}`, name: c.circuit.name, circuitId: c.circuit.id, note: c.cable }));
+      devices.push(makeDevice('terminal', { tag: `SL${sl}`, name: c.circuit.name, circuitId: c.circuit.id, note: c.cable, icon: 'tv' }));
       continue;
     }
     qf++;
     let groupId = '';
     if (c.rcd) {
       wd++;
-      const rcd = makeDevice('rcd', { tag: `WD${wd}`, name: `УЗО · ${c.circuit.name}`, amps: nextBreaker(c.breaker), ma: c.rcdMa });
+      const rcd = makeDevice('rcd', { tag: `WD${wd}`, name: `УЗО · ${c.circuit.name}`, amps: nextBreaker(c.breaker), ma: c.rcdMa, icon: 'shield' });
       devices.push(rcd);
       groupId = rcd.id;
     }
-    devices.push(makeDevice('breaker', { tag: `QF${qf}`, name: c.circuit.name, amps: c.breaker, circuitId: c.circuit.id, groupId, note: `${c.cable} · ${c.totalW} Вт` }));
+    devices.push(makeDevice('breaker', { tag: `QF${qf}`, name: c.circuit.name, amps: c.breaker, circuitId: c.circuit.id, groupId, note: `${c.cable} · ${c.totalW} Вт`, icon: guessIcon(c.circuit.name, 'breaker') }));
   }
   const rowModules = prev?.rowModules ?? 12;
   return {
@@ -145,20 +198,4 @@ export function panelSpec(data: PlanData, calcs: CircuitCalc[], panel: PanelConf
     flush();
   }
   return { rows, totalModules, usedRails: panel.rails.filter((r) => r.devices.length).length, capacity, enclosure, reserve: capacity - totalModules, nCount, peCount, busbars, warnings };
-}
-
-export interface PanelLabel { id: string; tag: string; name: string; rating: string; cable: string; load: string; }
-export function panelLabels(calcs: CircuitCalc[], panel: PanelConfig): PanelLabel[] {
-  const byCircuit = new Map(calcs.map((c) => [c.circuit.id, c]));
-  const out: PanelLabel[] = [];
-  for (const r of panel.rails) for (const d of r.devices) {
-    if (d.kind === 'space') continue;
-    const c = d.circuitId ? byCircuit.get(d.circuitId) : undefined;
-    out.push({
-      id: d.id, tag: d.tag || d.name, name: d.name, rating: deviceRating(d),
-      cable: c?.cable ?? (d.kind === 'terminal' ? d.note : ''),
-      load: c ? `${c.totalW} Вт · ${c.currentA.toFixed(1)} А` : '',
-    });
-  }
-  return out;
 }

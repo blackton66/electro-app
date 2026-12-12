@@ -3,17 +3,36 @@ import type { PanelConfig, PanelDevice, PanelDeviceKind, PanelRail, PlanData } f
 import { BREAKER_OPTIONS, circuitColor, circuitInfo } from '../model/constants';
 import { newId } from '../model/helpers';
 import { calcAll } from '../calc/electric';
-import { allDevices, autoPanel, deviceRating, makeDevice, PANEL_KIND_INFO, packRails, panelKindInfo, panelLabels, panelSpec } from '../calc/panel';
+import { allDevices, autoPanel, deviceRating, iconOf, makeDevice, PANEL_ICONS, PANEL_KIND_INFO, packRails, panelKindInfo, panelSpec } from '../calc/panel';
 import { useAppStore } from '../state/store';
 
-const MOD = 34; // px на модуль на экране (реальный модуль — 18 мм)
+const MOD_PX = 46;      // px на модуль в конструкторе
+const MM_BASE = 17.5;   // реальная ширина модуля, мм
+const FRONT_H = 42;     // высота фронта прибора на ленте, мм
 const RCDS = [16, 25, 40, 63, 80];
 const MAS = [10, 30, 100, 300];
+const PAPERS = [
+  { id: 'a4', label: 'A4 · 297 мм', w: 297, h: 210 },
+  { id: 'a3', label: 'A3 · 420 мм', w: 420, h: 297 },
+  { id: 'sra3', label: 'SRA3 · 450 мм', w: 450, h: 320 },
+];
 const KIND_COLOR: Record<PanelDeviceKind, string> = {
   main: '#8e44ad', breaker: '#c2622c', rcd: '#2980b9', diff: '#16a085', spd: '#d35400',
   relay: '#c0392b', meter: '#2c3e50', terminal: '#7f8c8d', space: '#b9c2cc',
 };
+const ampColor = (a: number) => (a <= 10 ? '#2e9e4f' : a <= 16 ? '#f2a900' : a <= 25 ? '#e2711d' : a <= 32 ? '#c2418f' : '#d64541');
+const ampText = (a: number) => (a <= 16 && a > 10 ? '#1b2430' : '#ffffff');
 const cut = (s: string, n: number) => (s.length > n ? s.slice(0, n - 1) + '…' : s);
+const wrap2 = (s: string, max: number): string[] => {
+  if (s.length <= max) return [s];
+  const words = s.split(' ');
+  let l1 = '', l2 = '';
+  for (const w of words) {
+    if ((l1 + ' ' + w).trim().length <= max) l1 = (l1 + ' ' + w).trim();
+    else l2 = (l2 + ' ' + w).trim();
+  }
+  return [l1, l2].filter(Boolean).slice(0, 2);
+};
 const csv = (rows: (string | number)[][]) => rows.map((r) => r.map((v) => `"${String(v).replace(/"/g, '""')}"`).join(';')).join('\r\n');
 const saveFile = (name: string, text: string, mime: string) => {
   const a = document.createElement('a');
@@ -24,34 +43,22 @@ const saveFile = (name: string, text: string, mime: string) => {
 
 const CSS = `
 .pb-print-h { font-size: 15px; font-weight: 700; border-bottom: 2px solid #c2622c; padding-bottom: 4px; margin-bottom: 10px; }
-.pb-board { display: flex; flex-direction: column; gap: 14px; }
-.pb-rail { background: #ece7db; border: 1px solid #c6bda9; border-radius: 10px; padding: 10px 12px 12px; }
+.pb-board { display: flex; flex-direction: column; gap: 16px; }
+.pb-rail { background: linear-gradient(180deg,#eceae4,#e2dfd6); border: 1px solid #c6bda9; border-radius: 10px; padding: 10px 12px 14px; }
 .pb-rail-head { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; flex-wrap: wrap; }
 .pb-rail-name { width: 150px; padding: 3px 6px; font-size: 12px; font-weight: 700; }
 .pb-rail-cap { font-size: 12px; color: #55636f; }
 .pb-rail-cap.over { color: #c0392b; font-weight: 700; }
-.pb-scale { display: flex; margin-bottom: 2px; }
-.pb-scale span { width: 34px; font-size: 9px; color: #8a94a0; text-align: center; border-left: 1px solid #d9d2c4; }
-.pb-devices { display: flex; gap: 6px; background: #f7f4ec; border: 1px dashed #c6bda9; border-radius: 6px; padding: 8px 6px; min-height: 118px; align-items: stretch; flex-wrap: nowrap; overflow-x: auto; }
-.pb-dev { flex: 0 0 auto; background: #fff; border: 1.5px solid #b9c2cc; border-top: 4px solid #c2622c; border-radius: 5px; padding: 4px 3px; cursor: grab; display: flex; flex-direction: column; align-items: center; gap: 3px; user-select: none; }
-.pb-dev.pb-sel { outline: 2px solid #c2622c; outline-offset: 1px; }
-.pb-tag { font-size: 11px; font-weight: 800; }
-.pb-face { position: relative; width: 100%; height: 44px; background: #f1ede3; border: 1px solid #d9d2c4; border-radius: 3px; display: flex; align-items: center; justify-content: center; gap: 4px; }
-.pb-lever { width: 10px; height: 26px; border-radius: 2px; transform: rotate(-18deg); }
-.pb-test { width: 14px; height: 14px; border-radius: 50%; border: 1.5px solid #33404d; font-size: 9px; display: grid; place-items: center; color: #33404d; background: #fff; }
-.pb-window { width: 18px; height: 22px; background: #3f8f3f; border: 1px solid #2c6b2c; border-radius: 2px; }
-.pb-lcd { font-size: 10px; font-family: monospace; background: #dfe9df; border: 1px solid #9ab09a; padding: 2px 4px; border-radius: 2px; }
-.pb-term { font-size: 16px; color: #55636f; letter-spacing: 2px; }
-.pb-empty { font-size: 10px; color: #8a94a0; }
-.pb-rating { font-size: 10.5px; font-weight: 700; color: #1b2430; white-space: nowrap; }
-.pb-name { font-size: 9.5px; color: #55636f; text-align: center; line-height: 1.15; overflow: hidden; max-height: 22px; }
-.pb-free { flex: 0 0 auto; display: grid; place-items: center; border: 1.5px dashed #b9c2cc; border-radius: 5px; color: #8a94a0; font-size: 11px; background: repeating-linear-gradient(45deg, #f7f4ec 0 8px, #efe9dd 8px 16px); }
-.pb-labels { display: flex; flex-wrap: wrap; gap: 2mm; align-content: flex-start; }
-.pb-label { border: 1px solid #1b2430; border-radius: 1mm; padding: 1mm 1.2mm; overflow: hidden; display: flex; flex-direction: column; gap: 0.3mm; background: #fff; line-height: 1.15; }
-.pb-label-top { display: flex; justify-content: space-between; gap: 1mm; font-weight: 700; }
-.pb-label-name { font-weight: 600; }
-.pb-label-sub { color: #33404d; font-size: 0.85em; }
+.pb-scale { display: flex; margin-bottom: 3px; }
+.pb-scale span { width: 46px; font-size: 9px; color: #8a94a0; text-align: center; border-left: 1px solid #d9d2c4; }
+.pb-devices { display: flex; gap: 3px; background: #f7f4ec; border: 1px dashed #c6bda9; border-radius: 6px; padding: 10px 8px; min-height: 128px; align-items: flex-start; flex-wrap: nowrap; overflow-x: auto; }
+.pb-dev { flex: 0 0 auto; cursor: grab; display: flex; flex-direction: column; align-items: center; gap: 3px; user-select: none; }
+.pb-dev.pb-sel svg { outline: 2px solid #c2622c; outline-offset: 1px; border-radius: 3px; }
+.pb-dev-tag { font-size: 10px; font-weight: 800; padding: 0 5px; border-radius: 3px; background: #ffd200; color: #1b2430; border: 1px solid #caa500; }
+.pb-free { flex: 0 0 auto; display: grid; place-items: center; border: 1.5px dashed #b9c2cc; border-radius: 5px; color: #8a94a0; font-size: 11px; background: repeating-linear-gradient(45deg, #f7f4ec 0 8px, #efe9dd 8px 16px); align-self: stretch; }
 .pb-rail-title { display: none; }
+.pb-strips { display: flex; flex-direction: column; gap: 7mm; align-items: flex-start; }
+.pb-strip-label { font-size: 10px; color: #55636f; margin-bottom: 1mm; }
 .pb-side-h { font-size: 11px; color: #c2622c; text-transform: uppercase; letter-spacing: .7px; font-weight: 700; margin: 10px 0 6px; }
 .pb-row { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; margin-bottom: 6px; }
 @media print {
@@ -60,10 +67,82 @@ const CSS = `
   .pb-print { position: absolute !important; left: 0; top: 0; width: 100%; background: #fff; }
   .pb-no-print { display: none !important; }
   .pb-zoom { zoom: 1 !important; }
-  .pb-rail, .pb-label { break-inside: avoid; }
+  .pb-rail { break-inside: avoid; }
+  .pb-strip { break-inside: avoid; }
   .pb-rail-title { display: block; font-weight: 700; font-size: 12px; margin-bottom: 4px; color: #1b2430; }
 }
 `;
+
+/* Иконка прибора (мм-координаты, центр cx/cy, размер s) */
+function IconG({ id, cx, cy, s }: { id: string; cx: number; cy: number; s: number }) {
+  const r = s / 2;
+  const st = { fill: 'none', stroke: '#1b2430', strokeWidth: s * 0.07, strokeLinecap: 'round' as const, strokeLinejoin: 'round' as const };
+  const x = cx - r, y = cy - r;
+  switch (id) {
+    case 'power': return (<g {...st}><circle cx={cx} cy={cy} r={r * 0.8} /><line x1={cx} y1={cy - r * 0.9} x2={cx} y2={cy - r * 0.1} /></g>);
+    case 'socket': return (<g {...st}><circle cx={cx} cy={cy} r={r * 0.85} /><circle cx={cx - r * 0.3} cy={cy} r={s * 0.06} fill="#1b2430" /><circle cx={cx + r * 0.3} cy={cy} r={s * 0.06} fill="#1b2430" /></g>);
+    case 'light': return (<g {...st}><circle cx={cx} cy={cy - r * 0.15} r={r * 0.6} /><line x1={cx - r * 0.3} y1={cy + r * 0.55} x2={cx + r * 0.3} y2={cy + r * 0.55} /><line x1={cx - r * 0.2} y1={cy + r * 0.8} x2={cx + r * 0.2} y2={cy + r * 0.8} /></g>);
+    case 'stove': return (<g {...st}><rect x={x} y={y} width={s} height={s} rx={s * 0.1} /><circle cx={cx - r * 0.4} cy={cy - r * 0.4} r={r * 0.28} /><circle cx={cx + r * 0.4} cy={cy - r * 0.4} r={r * 0.28} /><circle cx={cx - r * 0.4} cy={cy + r * 0.4} r={r * 0.28} /><circle cx={cx + r * 0.4} cy={cy + r * 0.4} r={r * 0.28} /></g>);
+    case 'oven': return (<g {...st}><rect x={x} y={y} width={s} height={s} rx={s * 0.1} /><line x1={x} y1={y + s * 0.28} x2={x + s} y2={y + s * 0.28} /><rect x={cx - r * 0.5} y={cy} width={s * 0.5} height={s * 0.32} /></g>);
+    case 'washer': case 'dish': return (<g {...st}><rect x={x} y={y} width={s} height={s} rx={s * 0.1} /><circle cx={cx} cy={cy + r * 0.15} r={r * 0.55} /><circle cx={cx + r * 0.55} cy={y + s * 0.16} r={s * 0.05} fill="#1b2430" /></g>);
+    case 'fridge': return (<g {...st}><rect x={cx - r * 0.6} y={y} width={s * 0.6} height={s} rx={s * 0.08} /><line x1={cx - r * 0.6} y1={cy - r * 0.2} x2={cx + r * 0.6} y2={cy - r * 0.2} /><line x1={cx + r * 0.35} y1={cy - r * 0.6} x2={cx + r * 0.35} y2={cy - r * 0.35} /></g>);
+    case 'ac': return (<g {...st}><rect x={x} y={y + s * 0.15} width={s} height={s * 0.4} rx={s * 0.08} /><line x1={cx - r * 0.5} y1={cy + r * 0.5} x2={cx - r * 0.5} y2={cy + r * 0.85} /><line x1={cx} y1={cy + r * 0.5} x2={cx} y2={cy + r * 0.9} /><line x1={cx + r * 0.5} y1={cy + r * 0.5} x2={cx + r * 0.5} y2={cy + r * 0.85} /></g>);
+    case 'boiler': return (<g {...st}><rect x={cx - r * 0.55} y={y} width={s * 0.55} height={s} rx={s * 0.2} /><line x1={cx} y1={cy + r * 0.2} x2={cx} y2={cy + r * 0.6} /></g>);
+    case 'floor': return (<g {...st}><line x1={x} y1={y + s * 0.8} x2={x + s} y2={y + s * 0.8} /><path d={`M${x + s * 0.2} ${y + s * 0.55} q${s * 0.1} ${-s * 0.2} ${s * 0.2} 0 q${s * 0.1} ${s * 0.2} ${s * 0.2} 0 q${s * 0.1} ${-s * 0.2} ${s * 0.2} 0`} /></g>);
+    case 'pump': return (<g {...st}><circle cx={cx} cy={cy} r={r * 0.7} /><path d={`M${cx} ${cy - r * 0.7} L${cx + r * 0.5} ${cy} L${cx} ${cy + r * 0.7}`} /></g>);
+    case 'fan': return (<g {...st}><circle cx={cx} cy={cy} r={s * 0.1} fill="#1b2430" /><path d={`M${cx} ${cy} q${-r * 0.7} ${-r * 0.5} ${-r * 0.2} ${-r * 0.85}`} /><path d={`M${cx} ${cy} q${r * 0.85} ${-r * 0.2} ${r * 0.85} ${r * 0.35}`} /><path d={`M${cx} ${cy} q${-r * 0.2} ${r * 0.85} ${-r * 0.65} ${r * 0.55}`} /></g>);
+    case 'micro': return (<g {...st}><rect x={x} y={y + s * 0.15} width={s} height={s * 0.7} rx={s * 0.08} /><rect x={x + s * 0.1} y={y + s * 0.28} width={s * 0.5} height={s * 0.44} /><circle cx={x + s * 0.8} cy={cy} r={s * 0.07} fill="#1b2430" /></g>);
+    case 'tv': return (<g {...st}><rect x={x} y={y + s * 0.1} width={s} height={s * 0.62} rx={s * 0.06} /><line x1={cx - r * 0.4} y1={y + s * 0.9} x2={cx + r * 0.4} y2={y + s * 0.9} /></g>);
+    case 'bell': return (<g {...st}><path d={`M${cx - r * 0.6} ${cy + r * 0.4} q0 ${-r * 0.9} ${r * 0.6} ${-r * 0.9} q${r * 0.6} 0 ${r * 0.6} ${r * 0.9} z`} /><line x1={cx - r * 0.75} y1={cy + r * 0.4} x2={cx + r * 0.75} y2={cy + r * 0.4} /></g>);
+    case 'shield': return (<g {...st}><path d={`M${cx} ${y} L${x + s} ${y + s * 0.25} L${x + s} ${cy} q0 ${r * 0.7} ${-r} ${r} q${-r} ${-r * 0.3} ${-r} ${-r} L${x} ${y + s * 0.25} z`} /><line x1={cx} y1={cy - r * 0.3} x2={cx} y2={cy + r * 0.3} /></g>);
+    case 'bolt': return (<g {...st}><path d={`M${cx + r * 0.2} ${y} L${cx - r * 0.4} ${cy + r * 0.1} L${cx} ${cy + r * 0.1} L${cx - r * 0.2} ${y + s} L${cx + r * 0.4} ${cy - r * 0.1} L${cx} ${cy - r * 0.1} z`} /></g>);
+    case 'gauge': return (<g {...st}><circle cx={cx} cy={cy} r={r * 0.8} /><line x1={cx} y1={cy} x2={cx + r * 0.4} y2={cy - r * 0.4} /></g>);
+    case 'meter': return (<g {...st}><rect x={x} y={y} width={s} height={s} rx={s * 0.1} /><rect x={cx - r * 0.55} y={cy - r * 0.35} width={s * 0.55} height={s * 0.28} /></g>);
+    default: return null;
+  }
+}
+
+/* Реалистичный фронт модуля Systeme Electric City9 (мм-координаты) */
+function FrontG({ d, w, h }: { d: PanelDevice; w: number; h: number }) {
+  const kind = d.kind;
+  if (kind === 'space') {
+    return (<g><rect x={0.3} y={0.3} width={w - 0.6} height={h - 0.6} fill="none" stroke="#b9c2cc" strokeWidth={0.3} strokeDasharray="1.2 1" rx={0.8} /><text x={w / 2} y={h / 2} fontSize={2.2} fill="#8a94a0" textAnchor="middle">резерв</text></g>);
+  }
+  const isRcd = kind === 'rcd' || kind === 'diff';
+  const model = kind === 'main' || kind === 'breaker' ? 'City9 Set MCB' : kind === 'diff' ? 'City9 Set RCBO' : kind === 'rcd' ? 'City9 Set RCCB' : kind === 'spd' ? 'City9 Set SPD' : kind === 'relay' ? 'City9 U-Relay' : kind === 'meter' ? 'City9 Meter' : 'City9';
+  const rating = kind === 'rcd' ? `${d.amps}A` : kind === 'main' || kind === 'breaker' || kind === 'diff' ? `C${d.amps}` : '';
+  const multi = d.poles > 1 || kind === 'main' || isRcd;
+  const winW = multi ? Math.min(w - 3, w * 0.72) : Math.min(w * 0.5, 6.5);
+  const winH = h * 0.3;
+  const winX = (w - winW) / 2, winY = h * 0.55;
+  const leverW = multi ? winW - (isRcd ? 5 : 2) : 3.2;
+  const leverH = winH * 0.62;
+  const leverX = w / 2 - leverW / 2 - (isRcd ? winW * 0.14 : 0);
+  const leverY = winY + 1.2;
+  return (
+    <g>
+      <rect x={0} y={0} width={w} height={h} fill="url(#pb-body)" stroke="#a9aaa5" strokeWidth={0.25} rx={0.8} />
+      <rect x={0.6} y={0.6} width={w - 1.2} height={1.4} fill="#c9cac5" />
+      <rect x={0.6} y={h - 2} width={w - 1.2} height={1.4} fill="#c9cac5" />
+      <rect x={1} y={2.6} width={w - 2} height={h - 13} fill="url(#pb-face)" stroke="#d3d4cf" strokeWidth={0.2} rx={0.5} />
+      <text x={1.8} y={5.4} fontSize={2.5} fontWeight={700} fill="#009530" fontFamily="Arial, sans-serif">Système</text>
+      <text x={1.8} y={7.6} fontSize={1.5} fill="#009530">electric</text>
+      <text x={1.8} y={10.4} fontSize={1.7} fill="#3a3d42">{model}</text>
+      {rating && <text x={1.8} y={13.2} fontSize={2.3} fontWeight={700} fill="#1b2430">{rating}</text>}
+      {isRcd && <text x={1.8} y={15.6} fontSize={1.6} fill="#3a3d42">{d.ma}mA</text>}
+      <text x={1.8} y={h - 11.5} fontSize={1.2} fill="#6a6e75">230/400V~</text>
+      <rect x={1.8} y={h - 10.6} width={4.6} height={2.2} fill="none" stroke="#6a6e75" strokeWidth={0.2} />
+      <text x={4.1} y={h - 9} fontSize={1.3} fill="#3a3d42" textAnchor="middle">6000</text>
+      <rect x={winX} y={winY} width={winW} height={winH} fill="#c4c5c0" stroke="#9a9b96" strokeWidth={0.25} rx={0.6} />
+      <rect x={leverX} y={leverY} width={leverW} height={leverH} fill="url(#pb-lever)" stroke="#2c2f34" strokeWidth={0.2} rx={0.9} />
+      <rect x={leverX + 0.5} y={leverY + 0.5} width={Math.max(0.5, leverW - 1)} height={1} fill="#8a8e95" opacity={0.7} rx={0.4} />
+      {isRcd && (<g><circle cx={winX + winW - 2.4} cy={winY + winH / 2} r={1.7} fill="#e6e6e2" stroke="#8a8b86" strokeWidth={0.25} /><text x={winX + winW - 2.4} y={winY + winH / 2 + 0.6} fontSize={1.6} fill="#3a3d42" textAnchor="middle">T</text></g>)}
+      {kind === 'spd' && <rect x={winX + winW - 3} y={winY + 1} width={2} height={3} fill="#3f8f3f" stroke="#2c6b2c" strokeWidth={0.2} />}
+      {(kind === 'relay' || kind === 'meter') && <text x={w / 2} y={winY - 1} fontSize={1.6} fill="#3a3d42" textAnchor="middle">{kind === 'meter' ? 'kWh' : 'U>'}</text>}
+      {kind === 'terminal' && Array.from({ length: Math.max(2, Math.round(w / 3)) }, (_, i) => (<rect key={i} x={2 + i * 3} y={winY + 1} width={2} height={2.4} fill="#9a9b96" stroke="#6a6e75" strokeWidth={0.15} />))}
+    </g>
+  );
+}
 
 export default function PanelBoard({ data, onBack }: { data: PlanData; onBack: () => void }) {
   const updateCurrent = useAppStore((s) => s.updateCurrent);
@@ -72,20 +151,27 @@ export default function PanelBoard({ data, onBack }: { data: PlanData; onBack: (
   const [selId, setSelId] = useState<string | null>(null);
   const [addKind, setAddKind] = useState<PanelDeviceKind>('breaker');
   const [zoom, setZoom] = useState(2);
+  const [paperId, setPaperId] = useState('a4');
+  const [moduleW, setModuleW] = useState(17.5);
+  const [showFronts, setShowFronts] = useState(true);
+  const [showTags, setShowTags] = useState(true);
+  const [showAmps, setShowAmps] = useState(true);
+  const [showIcons, setShowIcons] = useState(true);
+  const [showNames, setShowNames] = useState(true);
+  const [nameFont, setNameFont] = useState(2.4);
   const dragId = useRef<string | null>(null);
 
   const calcs = useMemo(() => calcAll(data), [data]);
   const panel = data.panel ?? null;
 
-  // первое открытие: собираем щит из линий автоматически
   useEffect(() => {
     if (!data.panel) updateCurrent((p) => ({ ...p, data: { ...p.data, panel: autoPanel(p.data, calcAll(p.data)) } }));
   }, [data.panel, updateCurrent]);
 
   const spec = useMemo(() => (panel ? panelSpec(data, calcs, panel) : null), [data, calcs, panel]);
-  const labels = useMemo(() => (panel ? panelLabels(calcs, panel) : []), [calcs, panel]);
   const flat = useMemo(() => (panel ? allDevices(panel) : []), [panel]);
   const sel = selId ? flat.find((d) => d.id === selId) ?? null : null;
+  const paper = PAPERS.find((p) => p.id === paperId) ?? PAPERS[0];
 
   if (!panel || !spec) return null;
 
@@ -191,31 +277,22 @@ export default function PanelBoard({ data, onBack }: { data: PlanData; onBack: (
   const mainDev = flat.find((d) => d.kind === 'main');
   const selCalc = sel?.circuitId ? calcs.find((c) => c.circuit.id === sel.circuitId) : undefined;
 
-  const deviceBox = (d: PanelDevice, railId: string) => (
-    <div key={d.id} className={selId === d.id ? 'pb-dev pb-sel' : 'pb-dev'}
-      style={{ width: d.modules * MOD - 6, borderTopColor: devColor(d), borderStyle: d.kind === 'space' ? 'dashed' : 'solid' }}
-      draggable
-      onDragStart={(e) => { dragId.current = d.id; e.dataTransfer.setData('text/plain', d.id); e.dataTransfer.effectAllowed = 'move'; }}
-      onDragOver={(e) => e.preventDefault()}
-      onDrop={(e) => { e.preventDefault(); e.stopPropagation(); dropBefore(d.id, railId); }}
-      onClick={() => setSelId(d.id)} title={`${d.tag} ${d.name} · ${deviceRating(d)}`}>
-      <div className="pb-tag" style={{ color: devColor(d) }}>{d.tag || '—'}</div>
-      <div className="pb-face">
-        {d.kind === 'space' ? <div className="pb-empty">резерв</div> : (
-          <>
-            {(d.kind === 'main' || d.kind === 'breaker' || d.kind === 'rcd' || d.kind === 'diff') && <div className="pb-lever" style={{ background: devColor(d) }} />}
-            {(d.kind === 'rcd' || d.kind === 'diff') && <div className="pb-test">T</div>}
-            {d.kind === 'spd' && <div className="pb-window" />}
-            {d.kind === 'relay' && <div className="pb-lcd">{'U>'}</div>}
-            {d.kind === 'meter' && <div className="pb-lcd">kWh</div>}
-            {d.kind === 'terminal' && <div className="pb-term">≡≡</div>}
-          </>
-        )}
+  const boardDevice = (d: PanelDevice, railId: string) => {
+    const w = d.modules * MM_BASE;
+    return (
+      <div key={d.id} className={selId === d.id ? 'pb-dev pb-sel' : 'pb-dev'}
+        draggable
+        onDragStart={(e) => { dragId.current = d.id; e.dataTransfer.setData('text/plain', d.id); e.dataTransfer.effectAllowed = 'move'; }}
+        onDragOver={(e) => e.preventDefault()}
+        onDrop={(e) => { e.preventDefault(); e.stopPropagation(); dropBefore(d.id, railId); }}
+        onClick={() => setSelId(d.id)} title={`${d.tag} ${d.name} · ${deviceRating(d)}`}>
+        <svg viewBox={`0 0 ${w} ${FRONT_H}`} width={d.modules * MOD_PX} height={MOD_PX * FRONT_H / MM_BASE} style={{ display: 'block' }}>
+          <FrontG d={d} w={w} h={FRONT_H} />
+        </svg>
+        {d.kind !== 'space' && <span className="pb-dev-tag" style={{ borderColor: devColor(d) }}>{d.tag || '—'}</span>}
       </div>
-      <div className="pb-rating">{deviceRating(d)}</div>
-      <div className="pb-name">{cut(d.name, d.modules * 9 + 6)}</div>
-    </div>
-  );
+    );
+  };
 
   const board = (
     <div className="pb-board">
@@ -234,9 +311,9 @@ export default function PanelBoard({ data, onBack }: { data: PlanData; onBack: (
             </div>
             <div className="pb-rail-title">{r.name} · {used}/{panel.rowModules} мод.</div>
             <div className="pb-scale">{Array.from({ length: panel.rowModules }, (_, i) => <span key={i}>{i + 1}</span>)}</div>
-            <div className="pb-devices" style={{ width: panel.rowModules * MOD + 14 }}>
-              {r.devices.map((d) => deviceBox(d, r.id))}
-              {free > 0 && <div className="pb-free" style={{ width: free * MOD - 6 }}>резерв {free} мод.</div>}
+            <div className="pb-devices" style={{ width: panel.rowModules * MOD_PX + 16 }}>
+              {r.devices.map((d) => boardDevice(d, r.id))}
+              {free > 0 && <div className="pb-free" style={{ width: free * MOD_PX - 3 }}>резерв {free} мод.</div>}
             </div>
           </div>
         );
@@ -280,69 +357,69 @@ export default function PanelBoard({ data, onBack }: { data: PlanData; onBack: (
     flat.filter((b) => b.kind === 'breaker' && (!b.groupId || !groups.some((g) => g.id === b.groupId))).forEach((b) => branches.push({ head: b, kids: [] }));
     const inline = flat.filter((d) => d.kind === 'spd' || d.kind === 'relay' || d.kind === 'meter');
     const terms = flat.filter((d) => d.kind === 'terminal');
-    const BW = 178, X0 = 30, mainY = 30, mainH = 44;
-    const busY = mainY + mainH + 26 + inline.length * 54;
-    const topY = busY + 24, headH = 44, kidH = 78, gap = 6;
+    const X0 = 24, BW = 140, mainY = 40, mainH = 34, boxW = 120;
+    const busY = mainY + mainH + 16 + inline.length * 44;
+    const topY = busY + 16, headH = 34, kidH = 56, gap = 4;
     const maxKids = Math.max(1, ...branches.map((b) => b.kids.length));
-    const W = Math.max(560, X0 * 2 + Math.max(1, branches.length) * BW);
-    const H = topY + headH + 16 + maxKids * (kidH + gap) + 110;
+    const W = Math.max(460, X0 * 2 + Math.max(1, branches.length) * BW);
+    const H = topY + headH + 14 + maxKids * (kidH + gap) + 70;
     const cx = (i: number) => X0 + i * BW + BW / 2;
-    const feedY = inline.length ? mainY + mainH + 8 + (inline.length - 1) * 54 + 40 : mainY + mainH;
+    const feedY = inline.length ? mainY + mainH + 8 + (inline.length - 1) * 44 + 30 : mainY + mainH;
     const calcOf = (d: PanelDevice) => calcs.find((c) => c.circuit.id === d.circuitId);
     const box = (d: PanelDevice, x: number, y: number, w: number, h: number) => (
       <g>
-        <rect x={x} y={y} width={w} height={h} fill="#fff" stroke="#1b2430" strokeWidth={1.4} rx={4} />
-        <rect x={x} y={y} width={5} height={h} fill={devColor(d)} rx={2} />
-        <text x={x + 12} y={y + 17} fontSize={12} fontWeight={700} fill="#1b2430">{d.tag || cut(d.name, 16)}</text>
-        <text x={x + 12} y={y + 33} fontSize={11} fill="#33404d">{deviceRating(d)}</text>
+        <rect x={x} y={y} width={w} height={h} fill="#fff" stroke="#1b2430" strokeWidth={1.2} rx={3} />
+        <rect x={x} y={y} width={4} height={h} fill={devColor(d)} rx={2} />
+        <text x={x + 10} y={y + 14} fontSize={11} fontWeight={700} fill="#1b2430">{d.tag || cut(d.name, 14)}</text>
+        <text x={x + 10} y={y + 27} fontSize={9.5} fill="#33404d">{deviceRating(d)}</text>
       </g>
     );
     const leafInfo = (d: PanelDevice, x: number, y: number) => {
       const c = calcOf(d);
       return (
         <g>
-          <text x={x} y={y} fontSize={10.5} fill="#1b2430">{cut(d.name, 26)}</text>
-          {c && <text x={x} y={y + 13} fontSize={9.5} fill="#55636f">{cut(c.cable, 24)} · {c.totalW} Вт · {c.currentA.toFixed(1)} А</text>}
+          <text x={x} y={y} fontSize={9} fill="#1b2430">{cut(d.name, 24)}</text>
+          {c && <text x={x} y={y + 11} fontSize={8} fill="#55636f">{cut(c.cable, 22)} · {c.totalW} Вт · {c.currentA.toFixed(1)} А</text>}
         </g>
       );
     };
     return (
-      <svg viewBox={`0 0 ${W} ${H}`} width="100%" style={{ display: 'block', background: '#fff', border: '1px solid #d5dde6' }}>
-        <text x={X0} y={16} fontSize={13} fontWeight={700} fill="#1b2430">Однолинейная схема · {current?.name ?? 'Проект'}</text>
-        <text x={W - X0} y={16} fontSize={10} textAnchor="end" fill="#55636f">{new Date().toLocaleDateString('ru-RU')}</text>
-        <text x={cx(0) - 70} y={mainY - 8} fontSize={10} fill="#55636f">Ввод 230 В · L, N</text>
-        {mainDev ? box(mainDev, cx(0) - 70, mainY, 140, mainH) : <text x={cx(0) - 70} y={mainY + 20} fontSize={11} fill="#c0392b">Вводной автомат не задан</text>}
+      <svg viewBox={`0 0 ${W} ${H}`} width={W} height={H} style={{ maxWidth: '100%', height: 'auto', display: 'block', background: '#fff', border: '1px solid #d5dde6' }}>
+        <text x={X0} y={16} fontSize={12} fontWeight={700} fill="#1b2430">Однолинейная схема · {current?.name ?? 'Проект'}</text>
+        <text x={W - X0} y={16} fontSize={9} textAnchor="end" fill="#55636f">{new Date().toLocaleDateString('ru-RU')}</text>
+        <text x={cx(0) - boxW / 2} y={mainY - 6} fontSize={9} fill="#55636f">Ввод 230 В · L, N</text>
+        {mainDev ? box(mainDev, cx(0) - boxW / 2, mainY, boxW, mainH) : <text x={cx(0) - boxW / 2} y={mainY + 18} fontSize={10} fill="#c0392b">Вводной автомат не задан</text>}
         {inline.map((d, i) => {
-          const y = mainY + mainH + 8 + i * 54;
-          return (<g key={d.id}><line x1={cx(0)} y1={y - 14} x2={cx(0)} y2={y} stroke="#1b2430" strokeWidth={1.6} />{box(d, cx(0) - 70, y, 140, 40)}</g>);
+          const y = mainY + mainH + 8 + i * 44;
+          return (<g key={d.id}><line x1={cx(0)} y1={y - 14} x2={cx(0)} y2={y} stroke="#1b2430" strokeWidth={1.4} />{box(d, cx(0) - boxW / 2, y, boxW, 30)}</g>);
         })}
-        <line x1={cx(0)} y1={feedY} x2={cx(0)} y2={busY} stroke="#1b2430" strokeWidth={1.6} />
-        {branches.length > 0 && <line x1={cx(0)} y1={busY} x2={cx(branches.length - 1)} y2={busY} stroke="#1b2430" strokeWidth={2.4} />}
+        <line x1={cx(0)} y1={feedY} x2={cx(0)} y2={busY} stroke="#1b2430" strokeWidth={1.4} />
+        {branches.length > 0 && <line x1={cx(0)} y1={busY} x2={cx(branches.length - 1)} y2={busY} stroke="#1b2430" strokeWidth={2} />}
         {branches.map((b, i) => {
           const x = cx(i);
           return (
             <g key={b.head.id}>
-              <line x1={x} y1={busY} x2={x} y2={topY} stroke="#1b2430" strokeWidth={1.6} />
-              {box(b.head, x - 74, topY, 148, headH)}
-              {b.kids.length === 0 && leafInfo(b.head, x - 74, topY + headH + 16)}
+              <line x1={x} y1={busY} x2={x} y2={topY} stroke="#1b2430" strokeWidth={1.4} />
+              {box(b.head, x - boxW / 2, topY, boxW, headH)}
+              {b.kids.length === 0 && leafInfo(b.head, x - boxW / 2, topY + headH + 13)}
               {b.kids.map((k, j) => {
-                const y = topY + headH + 16 + j * (kidH + gap);
+                const y = topY + headH + 14 + j * (kidH + gap);
                 return (
                   <g key={k.id}>
-                    <line x1={x} y1={y - 16} x2={x} y2={y} stroke="#1b2430" strokeWidth={1.4} />
-                    {box(k, x - 74, y, 148, 40)}
-                    {leafInfo(k, x - 74, y + 52)}
+                    <line x1={x} y1={y - 14} x2={x} y2={y} stroke="#1b2430" strokeWidth={1.2} />
+                    {box(k, x - boxW / 2, y, boxW, 30)}
+                    {leafInfo(k, x - boxW / 2, y + 42)}
                   </g>
                 );
               })}
             </g>
           );
         })}
-        <text x={X0} y={H - 70} fontSize={11} fontWeight={700} fill="#1f6fb2">Шина N · {spec.nCount} зажимов</text>
-        <line x1={X0} y1={H - 64} x2={W - X0} y2={H - 64} stroke="#1f6fb2" strokeWidth={3} />
-        <text x={X0} y={H - 40} fontSize={11} fontWeight={700} fill="#3f8f3f">Шина PE · {spec.peCount} зажимов</text>
-        <line x1={X0} y1={H - 34} x2={W - X0} y2={H - 34} stroke="#3f8f3f" strokeWidth={3} />
-        {terms.length > 0 && <text x={X0} y={H - 8} fontSize={10} fill="#55636f">Слаботочка: {terms.map((t) => `${t.tag} ${t.name}`).join(' · ')}</text>}
+        <text x={X0} y={H - 52} fontSize={10} fontWeight={700} fill="#1f6fb2">Шина N · {spec.nCount} зажимов</text>
+        <line x1={X0} y1={H - 46} x2={W - X0} y2={H - 46} stroke="#1f6fb2" strokeWidth={2.5} />
+        <text x={X0} y={H - 28} fontSize={10} fontWeight={700} fill="#3f8f3f">Шина PE · {spec.peCount} зажимов</text>
+        <line x1={X0} y1={H - 22} x2={W - X0} y2={H - 22} stroke="#3f8f3f" strokeWidth={2.5} />
+        {terms.length > 0 && <text x={X0} y={H - 6} fontSize={9} fill="#55636f">Слаботочка: {terms.map((t) => `${t.tag} ${t.name}`).join(' · ')}</text>}
       </svg>
     );
   };
@@ -373,17 +450,68 @@ export default function PanelBoard({ data, onBack }: { data: PlanData; onBack: (
     </table>
   );
 
-  const labelsGrid = (
-    <div className="pb-zoom" style={{ zoom }}>
-      <div className="pb-labels">
-        {labels.map((l) => (
-          <div key={l.id} className="pb-label" style={{ width: `${panel.labelW}mm`, height: `${panel.labelH}mm`, fontSize: `${panel.labelFont}pt` }}>
-            <div className="pb-label-top"><b>{l.tag}</b><span>{l.rating}</span></div>
-            <div className="pb-label-name">{l.name}</div>
-            {panel.labelCable && l.cable && <div className="pb-label-sub">{l.cable}</div>}
-            {panel.labelLoad && l.load && <div className="pb-label-sub">{l.load}</div>}
-          </div>
+  const rowFront = showFronts ? FRONT_H : 0;
+  const rowTag = showTags ? 4.2 : 0;
+  const rowAmp = showAmps ? 4.6 : 0;
+  const rowIcon = showIcons ? 7.5 : 0;
+  const rowName = showNames ? 8.5 : 0;
+  const stripH = rowFront + rowTag + rowAmp + rowIcon + rowName + 1;
+  const maxStripW = paper.w - 16;
+
+  const stripDev = (d: PanelDevice, x: number) => {
+    const dw = d.modules * moduleW;
+    const col = ampColor(d.amps);
+    const nameLines = wrap2(d.name, Math.max(6, Math.floor(dw / (nameFont * 0.62))));
+    const yTag = rowFront, yAmp = rowFront + rowTag, yIcon = rowFront + rowTag + rowAmp, yName = rowFront + rowTag + rowAmp + rowIcon;
+    return (
+      <g key={d.id}>
+        {showFronts && <g transform={`translate(${x} 0)`}><FrontG d={d} w={dw} h={FRONT_H} /></g>}
+        {showTags && d.kind !== 'space' && (
+          <g><rect x={x + 0.4} y={yTag + 0.3} width={dw - 0.8} height={rowTag - 0.6} fill="#ffd200" stroke="#caa500" strokeWidth={0.2} /><text x={x + dw / 2} y={yTag + rowTag / 2 + 0.9} fontSize={2.4} fontWeight={700} fill="#1b2430" textAnchor="middle">{d.tag || '—'}</text></g>
+        )}
+        {showAmps && d.kind !== 'space' && (
+          <g><rect x={x + 0.4} y={yAmp + 0.3} width={dw - 0.8} height={rowAmp - 0.6} fill={col} /><text x={x + dw / 2} y={yAmp + rowAmp / 2 + 0.9} fontSize={d.kind === 'rcd' || d.kind === 'diff' ? 1.9 : 2.4} fontWeight={700} fill={ampText(d.amps)} textAnchor="middle">{d.kind === 'rcd' || d.kind === 'diff' ? `${d.amps}A · ${d.ma}mA` : `${d.amps} A`}</text></g>
+        )}
+        {showIcons && <IconG id={iconOf(d)} cx={x + dw / 2} cy={yIcon + rowIcon / 2} s={rowIcon * 0.78} />}
+        {showNames && nameLines.map((ln, i) => (
+          <text key={i} x={x + dw / 2} y={yName + 3 + i * (nameFont + 0.6)} fontSize={nameFont} fill="#1b2430" textAnchor="middle">{ln}</text>
         ))}
+        <line x1={x + dw} y1={0} x2={x + dw} y2={stripH} stroke="#c9c2b4" strokeWidth={0.15} />
+      </g>
+    );
+  };
+
+  const strips = () => {
+    const out: { key: string; label: string; w: number; devs: PanelDevice[] }[] = [];
+    panel.rails.forEach((r) => {
+      let chunk: PanelDevice[] = [], cw = 0, part = 1;
+      const flush = () => { if (chunk.length) { out.push({ key: `${r.id}-${part}`, label: `${r.name}${part > 1 ? ` · часть ${part}` : ''}`, w: cw, devs: chunk }); chunk = []; cw = 0; part++; } };
+      for (const d of r.devices) {
+        const dw = d.modules * moduleW;
+        if (cw + dw > maxStripW && chunk.length) flush();
+        chunk.push(d); cw += dw;
+      }
+      flush();
+    });
+    return out;
+  };
+
+  const labelsView = (
+    <div className="pb-zoom" style={{ zoom }}>
+      <div className="pb-strips">
+        {strips().map((s) => {
+          let x = 0;
+          return (
+            <div key={s.key} className="pb-strip">
+              <div className="pb-strip-label pb-no-print">{s.label} · {s.w.toFixed(0)} мм</div>
+              <svg viewBox={`0 0 ${s.w} ${stripH}`} width={`${s.w}mm`} height={`${stripH}mm`} style={{ display: 'block' }}>
+                <rect x={0} y={0} width={s.w} height={stripH} fill="#fff" stroke="#1b2430" strokeWidth={0.25} strokeDasharray="1.5 1" />
+                {s.devs.map((d) => { const el = stripDev(d, x); x += d.modules * moduleW; return el; })}
+              </svg>
+            </div>
+          );
+        })}
+        {strips().length === 0 && <p className="muted">Нет устройств — добавьте их на вкладке «Щиток».</p>}
       </div>
     </div>
   );
@@ -393,14 +521,21 @@ export default function PanelBoard({ data, onBack }: { data: PlanData; onBack: (
 
   return (
     <div className="calc-page">
-      <style>{CSS + `@media print { @page { size: A4 ${tab === 'scheme' ? 'landscape' : 'portrait'}; margin: 10mm; } }`}</style>
+      <svg width="0" height="0" style={{ position: 'absolute' }} aria-hidden>
+        <defs>
+          <linearGradient id="pb-body" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stopColor="#f5f5f2" /><stop offset="1" stopColor="#dcddd8" /></linearGradient>
+          <linearGradient id="pb-face" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stopColor="#fbfbf9" /><stop offset="1" stopColor="#ecece7" /></linearGradient>
+          <linearGradient id="pb-lever" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stopColor="#6a6e75" /><stop offset="0.5" stopColor="#4a4d53" /><stop offset="1" stopColor="#33363b" /></linearGradient>
+        </defs>
+      </svg>
+      <style>{CSS + `@media print { @page { size: ${tab === 'labels' ? `${paper.w}mm ${paper.h}mm` : tab === 'scheme' ? 'A4 landscape' : 'A4 portrait'}; margin: ${tab === 'labels' ? '8mm' : '10mm'}; } }`}</style>
       <div className="topbar pb-no-print">
         <button className="btn" onClick={onBack}>← Редактор</button>
         <div className="title">Щит · {current?.name ?? 'Проект'}</div>
         <div className="spacer" />
         <button className={tab === 'board' ? 'btn mini active' : 'btn mini'} onClick={() => setTab('board')}>Щиток</button>
         <button className={tab === 'scheme' ? 'btn mini active' : 'btn mini'} onClick={() => setTab('scheme')}>Схема расключения</button>
-        <button className={tab === 'labels' ? 'btn mini active' : 'btn mini'} onClick={() => setTab('labels')}>Подписи</button>
+        <button className={tab === 'labels' ? 'btn mini active' : 'btn mini'} onClick={() => setTab('labels')}>Маркировка</button>
         <button className="btn primary" onClick={() => window.print()}>Печать</button>
       </div>
       <div className="editor-body">
@@ -421,8 +556,8 @@ export default function PanelBoard({ data, onBack }: { data: PlanData; onBack: (
           )}
           {tab === 'labels' && (
             <div className="pb-print">
-              <div className="pb-print-h">Подписи · {labels.length} шт · {panel.labelW}×{panel.labelH} мм · печать 1:1</div>
-              {labelsGrid}
+              <div className="pb-print-h">Маркировка · {paper.label} · модуль {moduleW} мм · печать 1:1</div>
+              {labelsView}
             </div>
           )}
           {spec.warnings.length > 0 && (
@@ -497,6 +632,11 @@ export default function PanelBoard({ data, onBack }: { data: PlanData; onBack: (
                       </select>
                     </label>
                   )}
+                  <label>Иконка на ленте
+                    <select value={sel.icon || 'auto'} onChange={(e) => patchDevice(sel.id, { icon: e.target.value })}>
+                      {PANEL_ICONS.map((ic) => <option key={ic.id} value={ic.id}>{ic.label}</option>)}
+                    </select>
+                  </label>
                   {selCalc && <div className="muted small">{circuitInfo(selCalc.circuit.type).label} · {selCalc.currentA.toFixed(1)} А · {selCalc.cable} · расчётный автомат {selCalc.breakerAuto} А</div>}
                   <label>Примечание<input value={sel.note} onChange={(e) => patchDevice(sel.id, { note: e.target.value })} /></label>
                   <div className="pb-row">
@@ -525,18 +665,33 @@ export default function PanelBoard({ data, onBack }: { data: PlanData; onBack: (
           )}
           {tab === 'labels' && (
             <>
-              <h3>Подписи для печати</h3>
-              <label>Ширина, мм<input type="number" min={10} max={60} value={panel.labelW} onChange={(e) => setPanel({ labelW: Math.min(60, Math.max(10, Number(e.target.value) || 18)) })} /></label>
-              <label>Высота, мм<input type="number" min={6} max={40} value={panel.labelH} onChange={(e) => setPanel({ labelH: Math.min(40, Math.max(6, Number(e.target.value) || 12)) })} /></label>
-              <label>Шрифт, pt<input type="number" min={5} max={14} value={panel.labelFont} onChange={(e) => setPanel({ labelFont: Math.min(14, Math.max(5, Number(e.target.value) || 7)) })} /></label>
-              <label className="check"><input type="checkbox" checked={panel.labelCable} onChange={(e) => setPanel({ labelCable: e.target.checked })} />кабель на подписи</label>
-              <label className="check"><input type="checkbox" checked={panel.labelLoad} onChange={(e) => setPanel({ labelLoad: e.target.checked })} />нагрузка на подписи</label>
+              <h3>Маркировка · лента</h3>
+              <label>Бумага
+                <select value={paperId} onChange={(e) => setPaperId(e.target.value)}>
+                  {PAPERS.map((p) => <option key={p.id} value={p.id}>{p.label}</option>)}
+                </select>
+              </label>
+              <label>Ширина модуля, мм
+                <select value={moduleW} onChange={(e) => setModuleW(Number(e.target.value))}>
+                  <option value={17.5}>17.5 (Systeme / Schneider)</option>
+                  <option value={18}>18 (универсальный)</option>
+                </select>
+              </label>
+              <div className="pb-side-h">Ряды ленты</div>
+              <label className="check"><input type="checkbox" checked={showFronts} onChange={(e) => setShowFronts(e.target.checked)} />фронты приборов</label>
+              <label className="check"><input type="checkbox" checked={showTags} onChange={(e) => setShowTags(e.target.checked)} />жёлтые бирки (QF…)</label>
+              <label className="check"><input type="checkbox" checked={showAmps} onChange={(e) => setShowAmps(e.target.checked)} />полоса номинала</label>
+              <label className="check"><input type="checkbox" checked={showIcons} onChange={(e) => setShowIcons(e.target.checked)} />иконки</label>
+              <label className="check"><input type="checkbox" checked={showNames} onChange={(e) => setShowNames(e.target.checked)} />названия</label>
+              <label>Шрифт названий, мм
+                <input type="number" step="0.2" min={1.8} max={3.6} value={nameFont} onChange={(e) => setNameFont(Math.min(3.6, Math.max(1.8, Number(e.target.value) || 2.4)))} />
+              </label>
               <label>Масштаб просмотра
                 <select value={zoom} onChange={(e) => setZoom(Number(e.target.value))}>
                   {[1, 2, 3].map((z) => <option key={z} value={z}>×{z}</option>)}
                 </select>
               </label>
-              <div className="muted small">Размеры — в реальных миллиметрах: при печати выйдет 1:1 (масштаб просмотра на печать не влияет). 18×12 мм — под стандартную рамку модуля; для наклейки на корпус возьмите 36×18 мм.</div>
+              <div className="muted small">Лента печатается 1:1 в мм: фронт прибора → бирка → номинал → иконка → название. Если рейка шире бумаги — она автоматически режется на части. Иконку каждого прибора можно поменять на вкладке «Щиток».</div>
             </>
           )}
         </div>
