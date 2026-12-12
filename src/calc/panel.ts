@@ -70,10 +70,11 @@ export function guessIcon(name: string, kind: PanelDeviceKind): string {
   return 'socket';
 }
 export const iconOf = (d: PanelDevice): string => (d.icon && d.icon !== 'auto' ? d.icon : guessIcon(d.name, d.kind));
+export const displayName = (d: PanelDevice): string => (d.label && d.label.trim() ? d.label.trim() : d.name);
 
 export function makeDevice(kind: PanelDeviceKind, patch: Partial<PanelDevice> = {}): PanelDevice {
   const info = panelKindInfo(kind);
-  return { id: newId(), kind, tag: '', name: info.label, modules: info.modules, amps: info.amps, poles: info.poles, ma: info.ma, circuitId: '', groupId: '', note: '', icon: '', ...patch };
+  return { id: newId(), kind, tag: '', name: info.label, label: '', modules: info.modules, amps: info.amps, poles: info.poles, ma: info.ma, circuitId: '', groupId: '', note: '', icon: '', ...patch };
 }
 
 export const deviceRating = (d: PanelDevice): string => {

@@ -3,12 +3,11 @@ import type { PanelConfig, PanelDevice, PanelDeviceKind, PanelRail, PlanData } f
 import { BREAKER_OPTIONS, circuitColor, circuitInfo } from '../model/constants';
 import { newId } from '../model/helpers';
 import { calcAll } from '../calc/electric';
-import { allDevices, autoPanel, deviceRating, iconOf, makeDevice, PANEL_ICONS, PANEL_KIND_INFO, packRails, panelKindInfo, panelSpec } from '../calc/panel';
+import { allDevices, autoPanel, deviceRating, displayName, iconOf, makeDevice, PANEL_ICONS, PANEL_KIND_INFO, packRails, panelKindInfo, panelSpec } from '../calc/panel';
 import { useAppStore } from '../state/store';
 
-const MOD_PX = 46;      // px на модуль в конструкторе
-const MM_BASE = 17.5;   // реальная ширина модуля, мм
-const FRONT_H = 42;     // высота фронта прибора на ленте, мм
+const PXM = 2.6;          // px на мм в конструкторе (общий для линейки и приборов)
+const FRONT_H = 42;       // высота фронта, мм
 const RCDS = [16, 25, 40, 63, 80];
 const MAS = [10, 30, 100, 300];
 const PAPERS = [
@@ -16,6 +15,27 @@ const PAPERS = [
   { id: 'a3', label: 'A3 · 420 мм', w: 420, h: 297 },
   { id: 'sra3', label: 'SRA3 · 450 мм', w: 450, h: 320 },
 ];
+const PHOTOS_KEY = 'electrocalc.panel.photos.v1';
+const IMAGE_KEYS: { key: string; label: string }[] = [
+  { key: 'mcb1', label: 'Автомат 1P' },
+  { key: 'mcb2', label: 'Автомат 2P / ввод' },
+  { key: 'rcd2', label: 'УЗО 2P' },
+  { key: 'rcbo2', label: 'Дифавтомат' },
+  { key: 'spd2', label: 'УЗИП' },
+  { key: 'relay2', label: 'Реле напряжения' },
+  { key: 'meter4', label: 'Счётчик' },
+  { key: 'terminal2', label: 'Клеммы / слаботочка' },
+];
+const photoKeyOf = (d: PanelDevice): string => {
+  if (d.kind === 'rcd') return 'rcd2';
+  if (d.kind === 'diff') return 'rcbo2';
+  if (d.kind === 'spd') return 'spd2';
+  if (d.kind === 'relay') return 'relay2';
+  if (d.kind === 'meter') return 'meter4';
+  if (d.kind === 'terminal') return 'terminal2';
+  if (d.kind === 'main' || d.poles > 1 || d.modules > 1) return 'mcb2';
+  return 'mcb1';
+};
 const KIND_COLOR: Record<PanelDeviceKind, string> = {
   main: '#8e44ad', breaker: '#c2622c', rcd: '#2980b9', diff: '#16a085', spd: '#d35400',
   relay: '#c0392b', meter: '#2c3e50', terminal: '#7f8c8d', space: '#b9c2cc',
@@ -40,40 +60,49 @@ const saveFile = (name: string, text: string, mime: string) => {
   a.download = name; a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 1500);
 };
+const loadPhotos = (): Record<string, string> => {
+  try { const r = JSON.parse(localStorage.getItem(PHOTOS_KEY) || '{}') as Record<string, string>; return r && typeof r === 'object' ? r : {}; } catch { return {}; }
+};
 
 const CSS = `
 .pb-print-h { font-size: 15px; font-weight: 700; border-bottom: 2px solid #c2622c; padding-bottom: 4px; margin-bottom: 10px; }
 .pb-board { display: flex; flex-direction: column; gap: 16px; }
+.pb-mmboard { display: none; }
 .pb-rail { background: linear-gradient(180deg,#eceae4,#e2dfd6); border: 1px solid #c6bda9; border-radius: 10px; padding: 10px 12px 14px; }
 .pb-rail-head { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; flex-wrap: wrap; }
 .pb-rail-name { width: 150px; padding: 3px 6px; font-size: 12px; font-weight: 700; }
 .pb-rail-cap { font-size: 12px; color: #55636f; }
 .pb-rail-cap.over { color: #c0392b; font-weight: 700; }
-.pb-scale { display: flex; margin-bottom: 3px; }
-.pb-scale span { width: 46px; font-size: 9px; color: #8a94a0; text-align: center; border-left: 1px solid #d9d2c4; }
-.pb-devices { display: flex; gap: 3px; background: #f7f4ec; border: 1px dashed #c6bda9; border-radius: 6px; padding: 10px 8px; min-height: 128px; align-items: flex-start; flex-wrap: nowrap; overflow-x: auto; }
-.pb-dev { flex: 0 0 auto; cursor: grab; display: flex; flex-direction: column; align-items: center; gap: 3px; user-select: none; }
-.pb-dev.pb-sel svg { outline: 2px solid #c2622c; outline-offset: 1px; border-radius: 3px; }
+.pb-scale { display: flex; margin: 0 0 3px 8px; }
+.pb-scale span { font-size: 9px; color: #8a94a0; text-align: center; border-left: 1px solid #cfc8ba; }
+.pb-devices { display: flex; gap: 0; background: #f7f4ec; border: 1px dashed #c6bda9; border-radius: 6px; padding: 10px 8px; min-height: 128px; align-items: flex-start; flex-wrap: nowrap; overflow-x: auto; }
+.pb-dev { flex: 0 0 auto; margin: 0; cursor: grab; display: flex; flex-direction: column; align-items: center; gap: 3px; user-select: none; border-radius: 4px; }
+.pb-dev.pb-sel { outline: 2px solid #c2622c; outline-offset: 2px; }
 .pb-dev-tag { font-size: 10px; font-weight: 800; padding: 0 5px; border-radius: 3px; background: #ffd200; color: #1b2430; border: 1px solid #caa500; }
 .pb-free { flex: 0 0 auto; display: grid; place-items: center; border: 1.5px dashed #b9c2cc; border-radius: 5px; color: #8a94a0; font-size: 11px; background: repeating-linear-gradient(45deg, #f7f4ec 0 8px, #efe9dd 8px 16px); align-self: stretch; }
 .pb-rail-title { display: none; }
 .pb-strips { display: flex; flex-direction: column; gap: 7mm; align-items: flex-start; }
 .pb-strip-label { font-size: 10px; color: #55636f; margin-bottom: 1mm; }
+.pb-strip svg { cursor: pointer; }
 .pb-side-h { font-size: 11px; color: #c2622c; text-transform: uppercase; letter-spacing: .7px; font-weight: 700; margin: 10px 0 6px; }
 .pb-row { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; margin-bottom: 6px; }
+.pb-photo-thumb { width: 44px; height: 60px; object-fit: contain; border: 1px solid #d9d2c4; border-radius: 4px; background: #fff; }
+.props input[type=checkbox] { width: 16px; margin: 0; }
+.props label.check { flex-direction: row; align-items: center; gap: 7px; }
 @media print {
   body * { visibility: hidden !important; }
-  .pb-print, .pb-print * { visibility: visible !important; }
+  .pb-print, .pb-print * { visibility: visible !important; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
   .pb-print { position: absolute !important; left: 0; top: 0; width: 100%; background: #fff; }
   .pb-no-print { display: none !important; }
   .pb-zoom { zoom: 1 !important; }
+  .pb-board { display: none !important; }
+  .pb-mmboard { display: block; }
   .pb-rail { break-inside: avoid; }
   .pb-strip { break-inside: avoid; }
   .pb-rail-title { display: block; font-weight: 700; font-size: 12px; margin-bottom: 4px; color: #1b2430; }
 }
 `;
 
-/* Иконка прибора (мм-координаты, центр cx/cy, размер s) */
 function IconG({ id, cx, cy, s }: { id: string; cx: number; cy: number; s: number }) {
   const r = s / 2;
   const st = { fill: 'none', stroke: '#1b2430', strokeWidth: s * 0.07, strokeLinecap: 'round' as const, strokeLinejoin: 'round' as const };
@@ -102,43 +131,47 @@ function IconG({ id, cx, cy, s }: { id: string; cx: number; cy: number; s: numbe
   }
 }
 
-/* Реалистичный фронт модуля Systeme Electric City9 (мм-координаты) */
-function FrontG({ d, w, h }: { d: PanelDevice; w: number; h: number }) {
+function FrontG({ d, w, h, photo }: { d: PanelDevice; w: number; h: number; photo?: string }) {
   const kind = d.kind;
   if (kind === 'space') {
     return (<g><rect x={0.3} y={0.3} width={w - 0.6} height={h - 0.6} fill="none" stroke="#b9c2cc" strokeWidth={0.3} strokeDasharray="1.2 1" rx={0.8} /><text x={w / 2} y={h / 2} fontSize={2.2} fill="#8a94a0" textAnchor="middle">резерв</text></g>);
+  }
+  if (photo) {
+    return (<g><rect x={0} y={0} width={w} height={h} fill="#fff" stroke="#c9c2b4" strokeWidth={0.2} rx={0.6} /><image href={photo} x={0.5} y={0.5} width={w - 1} height={h - 1} preserveAspectRatio="xMidYMid meet" /></g>);
   }
   const isRcd = kind === 'rcd' || kind === 'diff';
   const model = kind === 'main' || kind === 'breaker' ? 'City9 Set MCB' : kind === 'diff' ? 'City9 Set RCBO' : kind === 'rcd' ? 'City9 Set RCCB' : kind === 'spd' ? 'City9 Set SPD' : kind === 'relay' ? 'City9 U-Relay' : kind === 'meter' ? 'City9 Meter' : 'City9';
   const rating = kind === 'rcd' ? `${d.amps}A` : kind === 'main' || kind === 'breaker' || kind === 'diff' ? `C${d.amps}` : '';
   const multi = d.poles > 1 || kind === 'main' || isRcd;
-  const winW = multi ? Math.min(w - 3, w * 0.72) : Math.min(w * 0.5, 6.5);
-  const winH = h * 0.3;
-  const winX = (w - winW) / 2, winY = h * 0.55;
-  const leverW = multi ? winW - (isRcd ? 5 : 2) : 3.2;
-  const leverH = winH * 0.62;
-  const leverX = w / 2 - leverW / 2 - (isRcd ? winW * 0.14 : 0);
-  const leverY = winY + 1.2;
+  const winW = multi ? Math.min(w - 4, w * 0.66) : Math.min(w * 0.42, 5.6);
+  const winH = h * 0.34;
+  const winX = (w - winW) / 2, winY = h * 0.52;
+  const leverW = multi ? winW - (isRcd ? 5.5 : 2.5) : 3.0;
+  const leverH = winH * 0.7;
+  const leverX = w / 2 - leverW / 2 - (isRcd ? winW * 0.15 : 0);
+  const leverY = winY + (winH - leverH) / 2;
   return (
     <g>
-      <rect x={0} y={0} width={w} height={h} fill="url(#pb-body)" stroke="#a9aaa5" strokeWidth={0.25} rx={0.8} />
-      <rect x={0.6} y={0.6} width={w - 1.2} height={1.4} fill="#c9cac5" />
-      <rect x={0.6} y={h - 2} width={w - 1.2} height={1.4} fill="#c9cac5" />
-      <rect x={1} y={2.6} width={w - 2} height={h - 13} fill="url(#pb-face)" stroke="#d3d4cf" strokeWidth={0.2} rx={0.5} />
-      <text x={1.8} y={5.4} fontSize={2.5} fontWeight={700} fill="#009530" fontFamily="Arial, sans-serif">Système</text>
-      <text x={1.8} y={7.6} fontSize={1.5} fill="#009530">electric</text>
-      <text x={1.8} y={10.4} fontSize={1.7} fill="#3a3d42">{model}</text>
-      {rating && <text x={1.8} y={13.2} fontSize={2.3} fontWeight={700} fill="#1b2430">{rating}</text>}
-      {isRcd && <text x={1.8} y={15.6} fontSize={1.6} fill="#3a3d42">{d.ma}mA</text>}
-      <text x={1.8} y={h - 11.5} fontSize={1.2} fill="#6a6e75">230/400V~</text>
-      <rect x={1.8} y={h - 10.6} width={4.6} height={2.2} fill="none" stroke="#6a6e75" strokeWidth={0.2} />
-      <text x={4.1} y={h - 9} fontSize={1.3} fill="#3a3d42" textAnchor="middle">6000</text>
-      <rect x={winX} y={winY} width={winW} height={winH} fill="#c4c5c0" stroke="#9a9b96" strokeWidth={0.25} rx={0.6} />
-      <rect x={leverX} y={leverY} width={leverW} height={leverH} fill="url(#pb-lever)" stroke="#2c2f34" strokeWidth={0.2} rx={0.9} />
-      <rect x={leverX + 0.5} y={leverY + 0.5} width={Math.max(0.5, leverW - 1)} height={1} fill="#8a8e95" opacity={0.7} rx={0.4} />
-      {isRcd && (<g><circle cx={winX + winW - 2.4} cy={winY + winH / 2} r={1.7} fill="#e6e6e2" stroke="#8a8b86" strokeWidth={0.25} /><text x={winX + winW - 2.4} y={winY + winH / 2 + 0.6} fontSize={1.6} fill="#3a3d42" textAnchor="middle">T</text></g>)}
+      <rect x={0} y={0} width={w} height={h} fill="url(#pb-body)" stroke="#9a9b96" strokeWidth={0.3} rx={0.7} />
+      <rect x={0.5} y={0.5} width={w - 1} height={1.2} fill="#b9bab5" />
+      <rect x={0.5} y={h - 1.7} width={w - 1} height={1.2} fill="#b9bab5" />
+      <rect x={1} y={2.4} width={w - 2} height={h - 12} fill="url(#pb-face)" stroke="#cfcfc9" strokeWidth={0.2} rx={0.4} />
+      <text x={1.7} y={5.2} fontSize={2.4} fontWeight={700} fill="#009530" fontFamily="Arial, sans-serif">Système</text>
+      <text x={1.7} y={7.3} fontSize={1.4} fill="#009530">electric</text>
+      <text x={1.7} y={10} fontSize={1.6} fill="#3a3d42">{model}</text>
+      {rating && <text x={1.7} y={12.8} fontSize={2.2} fontWeight={700} fill="#1b2430">{rating}</text>}
+      {isRcd && <text x={1.7} y={15.2} fontSize={1.5} fill="#3a3d42">{d.ma}mA</text>}
+      <text x={1.7} y={h - 11.6} fontSize={1.1} fill="#6a6e75">230/400V~</text>
+      <rect x={1.7} y={h - 10.7} width={4.4} height={2.1} fill="none" stroke="#6a6e75" strokeWidth={0.2} />
+      <text x={3.9} y={h - 9.1} fontSize={1.2} fill="#3a3d42" textAnchor="middle">6000</text>
+      <rect x={winX - 0.6} y={winY - 0.6} width={winW + 1.2} height={winH + 1.2} fill="#a9aaa5" rx={0.8} />
+      <rect x={winX} y={winY} width={winW} height={winH} fill="url(#pb-win)" stroke="#8a8b86" strokeWidth={0.2} rx={0.6} />
+      <rect x={leverX} y={leverY} width={leverW} height={leverH} fill="url(#pb-lever)" stroke="#26282c" strokeWidth={0.25} rx={1} />
+      <rect x={leverX + 0.5} y={leverY + 0.5} width={Math.max(0.5, leverW - 1)} height={1.1} fill="#9aa0a8" opacity={0.8} rx={0.5} />
+      <rect x={leverX + 0.5} y={leverY + leverH - 1.4} width={Math.max(0.5, leverW - 1)} height={0.9} fill="#1d1f23" opacity={0.6} rx={0.4} />
+      {isRcd && (<g><circle cx={winX + winW - 2.3} cy={winY + winH / 2} r={1.6} fill="#e8e8e4" stroke="#8a8b86" strokeWidth={0.25} /><text x={winX + winW - 2.3} y={winY + winH / 2 + 0.55} fontSize={1.5} fill="#3a3d42" textAnchor="middle">T</text></g>)}
       {kind === 'spd' && <rect x={winX + winW - 3} y={winY + 1} width={2} height={3} fill="#3f8f3f" stroke="#2c6b2c" strokeWidth={0.2} />}
-      {(kind === 'relay' || kind === 'meter') && <text x={w / 2} y={winY - 1} fontSize={1.6} fill="#3a3d42" textAnchor="middle">{kind === 'meter' ? 'kWh' : 'U>'}</text>}
+      {(kind === 'relay' || kind === 'meter') && <text x={w / 2} y={winY - 1.2} fontSize={1.6} fill="#3a3d42" textAnchor="middle">{kind === 'meter' ? 'kWh' : 'U>'}</text>}
       {kind === 'terminal' && Array.from({ length: Math.max(2, Math.round(w / 3)) }, (_, i) => (<rect key={i} x={2 + i * 3} y={winY + 1} width={2} height={2.4} fill="#9a9b96" stroke="#6a6e75" strokeWidth={0.15} />))}
     </g>
   );
@@ -159,7 +192,13 @@ export default function PanelBoard({ data, onBack }: { data: PlanData; onBack: (
   const [showIcons, setShowIcons] = useState(true);
   const [showNames, setShowNames] = useState(true);
   const [nameFont, setNameFont] = useState(2.4);
+  const [photos, setPhotos] = useState<Record<string, string>>(loadPhotos);
+  const [loaded, setLoaded] = useState<Set<string>>(new Set());
+  const [failed, setFailed] = useState<Set<string>>(new Set());
+  const [photoKey, setPhotoKey] = useState('mcb1');
+  const [photoUrl, setPhotoUrl] = useState('');
   const dragId = useRef<string | null>(null);
+  const photoFileRef = useRef<HTMLInputElement>(null);
 
   const calcs = useMemo(() => calcAll(data), [data]);
   const panel = data.panel ?? null;
@@ -168,12 +207,47 @@ export default function PanelBoard({ data, onBack }: { data: PlanData; onBack: (
     if (!data.panel) updateCurrent((p) => ({ ...p, data: { ...p.data, panel: autoPanel(p.data, calcAll(p.data)) } }));
   }, [data.panel, updateCurrent]);
 
+  useEffect(() => {
+    let alive = true;
+    Object.entries(photos).forEach(([k, url]) => {
+      if (!url) return;
+      const img = new Image();
+      img.onload = () => { if (alive) setLoaded((s) => new Set(s).add(k)); };
+      img.onerror = () => { if (alive) setFailed((s) => new Set(s).add(k)); };
+      img.src = url;
+    });
+    return () => { alive = false; };
+  }, [photos]);
+
   const spec = useMemo(() => (panel ? panelSpec(data, calcs, panel) : null), [data, calcs, panel]);
   const flat = useMemo(() => (panel ? allDevices(panel) : []), [panel]);
   const sel = selId ? flat.find((d) => d.id === selId) ?? null : null;
   const paper = PAPERS.find((p) => p.id === paperId) ?? PAPERS[0];
 
   if (!panel || !spec) return null;
+
+  const setPhoto = (k: string, url: string) => {
+    setPhotos((p) => {
+      const n = { ...p };
+      if (url) n[k] = url; else delete n[k];
+      try { localStorage.setItem(PHOTOS_KEY, JSON.stringify(n)); } catch { /* quota */ }
+      return n;
+    });
+    setLoaded((s) => { const n = new Set(s); n.delete(k); return n; });
+    setFailed((s) => { const n = new Set(s); n.delete(k); return n; });
+  };
+  const photoFor = (d: PanelDevice): string | undefined => {
+    const k = photoKeyOf(d);
+    return loaded.has(k) ? photos[k] : undefined;
+  };
+  const onPhotoFile = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const f = e.target.files?.[0];
+    if (!f) return;
+    const r = new FileReader();
+    r.onload = () => setPhoto(photoKey, String(r.result));
+    r.readAsDataURL(f);
+    e.target.value = '';
+  };
 
   const setPanel = (patch: Partial<PanelConfig>) => updateCurrent((p) => ({
     ...p, data: { ...p.data, panel: { ...(p.data.panel ?? autoPanel(p.data, calcAll(p.data))), ...patch, updatedAt: Date.now() } },
@@ -276,18 +350,19 @@ export default function PanelBoard({ data, onBack }: { data: PlanData; onBack: (
   const groups = flat.filter((d) => d.kind === 'rcd' || d.kind === 'diff');
   const mainDev = flat.find((d) => d.kind === 'main');
   const selCalc = sel?.circuitId ? calcs.find((c) => c.circuit.id === sel.circuitId) : undefined;
+  const modPx = moduleW * PXM;
 
   const boardDevice = (d: PanelDevice, railId: string) => {
-    const w = d.modules * MM_BASE;
+    const w = d.modules * moduleW;
     return (
-      <div key={d.id} className={selId === d.id ? 'pb-dev pb-sel' : 'pb-dev'}
+      <div key={d.id} className={selId === d.id ? 'pb-dev pb-sel' : 'pb-dev'} style={{ width: d.modules * modPx }}
         draggable
         onDragStart={(e) => { dragId.current = d.id; e.dataTransfer.setData('text/plain', d.id); e.dataTransfer.effectAllowed = 'move'; }}
         onDragOver={(e) => e.preventDefault()}
         onDrop={(e) => { e.preventDefault(); e.stopPropagation(); dropBefore(d.id, railId); }}
-        onClick={() => setSelId(d.id)} title={`${d.tag} ${d.name} · ${deviceRating(d)}`}>
-        <svg viewBox={`0 0 ${w} ${FRONT_H}`} width={d.modules * MOD_PX} height={MOD_PX * FRONT_H / MM_BASE} style={{ display: 'block' }}>
-          <FrontG d={d} w={w} h={FRONT_H} />
+        onClick={() => setSelId(d.id)} title={`${d.tag} ${displayName(d)} · ${deviceRating(d)}`}>
+        <svg viewBox={`0 0 ${w} ${FRONT_H}`} width={d.modules * modPx} height={FRONT_H * PXM} style={{ display: 'block' }}>
+          <FrontG d={d} w={w} h={FRONT_H} photo={photoFor(d)} />
         </svg>
         {d.kind !== 'space' && <span className="pb-dev-tag" style={{ borderColor: devColor(d) }}>{d.tag || '—'}</span>}
       </div>
@@ -310,11 +385,46 @@ export default function PanelBoard({ data, onBack }: { data: PlanData; onBack: (
               <button className="btn mini danger" onClick={() => removeRail(r.id)}>✕</button>
             </div>
             <div className="pb-rail-title">{r.name} · {used}/{panel.rowModules} мод.</div>
-            <div className="pb-scale">{Array.from({ length: panel.rowModules }, (_, i) => <span key={i}>{i + 1}</span>)}</div>
-            <div className="pb-devices" style={{ width: panel.rowModules * MOD_PX + 16 }}>
+            <div className="pb-scale">{Array.from({ length: panel.rowModules }, (_, i) => <span key={i} style={{ width: modPx }}>{i + 1}</span>)}</div>
+            <div className="pb-devices" style={{ width: panel.rowModules * modPx + 16 }}>
               {r.devices.map((d) => boardDevice(d, r.id))}
-              {free > 0 && <div className="pb-free" style={{ width: free * MOD_PX - 3 }}>резерв {free} мод.</div>}
+              {free > 0 && <div className="pb-free" style={{ width: free * modPx }}>резерв {free} мод.</div>}
             </div>
+          </div>
+        );
+      })}
+    </div>
+  );
+
+  /* Печатная раскладка щита в натуральную величину (мм), вместо пиксельного конструктора */
+  const mmBoard = (
+    <div className="pb-mmboard">
+      {panel.rails.filter((r) => r.devices.length).map((r) => {
+        const used = r.devices.reduce((s, d) => s + d.modules, 0);
+        const w = used * moduleW;
+        const h = FRONT_H + 4.4;
+        let x = 0;
+        return (
+          <div key={r.id} style={{ marginBottom: 8 }}>
+            <div className="pb-rail-title">{r.name} · {used}/{panel.rowModules} мод.</div>
+            <svg viewBox={`0 0 ${w} ${h}`} width={`${w}mm`} height={`${h}mm`} style={{ display: 'block' }}>
+              {r.devices.map((d) => {
+                const dw = d.modules * moduleW;
+                const el = (
+                  <g key={d.id}>
+                    <g transform={`translate(${x} 0)`}><FrontG d={d} w={dw} h={FRONT_H} photo={photoFor(d)} /></g>
+                    {d.kind !== 'space' && (
+                      <g>
+                        <rect x={x + 0.4} y={FRONT_H + 0.3} width={dw - 0.8} height={3.8} fill="#ffd200" stroke="#caa500" strokeWidth={0.2} />
+                        <text x={x + dw / 2} y={FRONT_H + 3} fontSize={2.4} fontWeight={700} fill="#1b2430" textAnchor="middle">{d.tag || '—'}</text>
+                      </g>
+                    )}
+                  </g>
+                );
+                x += dw;
+                return el;
+              })}
+            </svg>
           </div>
         );
       })}
@@ -370,7 +480,7 @@ export default function PanelBoard({ data, onBack }: { data: PlanData; onBack: (
       <g>
         <rect x={x} y={y} width={w} height={h} fill="#fff" stroke="#1b2430" strokeWidth={1.2} rx={3} />
         <rect x={x} y={y} width={4} height={h} fill={devColor(d)} rx={2} />
-        <text x={x + 10} y={y + 14} fontSize={11} fontWeight={700} fill="#1b2430">{d.tag || cut(d.name, 14)}</text>
+        <text x={x + 10} y={y + 14} fontSize={11} fontWeight={700} fill="#1b2430">{d.tag || cut(displayName(d), 14)}</text>
         <text x={x + 10} y={y + 27} fontSize={9.5} fill="#33404d">{deviceRating(d)}</text>
       </g>
     );
@@ -378,7 +488,7 @@ export default function PanelBoard({ data, onBack }: { data: PlanData; onBack: (
       const c = calcOf(d);
       return (
         <g>
-          <text x={x} y={y} fontSize={9} fill="#1b2430">{cut(d.name, 24)}</text>
+          <text x={x} y={y} fontSize={9} fill="#1b2430">{cut(displayName(d), 24)}</text>
           {c && <text x={x} y={y + 11} fontSize={8} fill="#55636f">{cut(c.cable, 22)} · {c.totalW} Вт · {c.currentA.toFixed(1)} А</text>}
         </g>
       );
@@ -461,11 +571,11 @@ export default function PanelBoard({ data, onBack }: { data: PlanData; onBack: (
   const stripDev = (d: PanelDevice, x: number) => {
     const dw = d.modules * moduleW;
     const col = ampColor(d.amps);
-    const nameLines = wrap2(d.name, Math.max(6, Math.floor(dw / (nameFont * 0.62))));
+    const nameLines = wrap2(displayName(d), Math.max(6, Math.floor(dw / (nameFont * 0.62))));
     const yTag = rowFront, yAmp = rowFront + rowTag, yIcon = rowFront + rowTag + rowAmp, yName = rowFront + rowTag + rowAmp + rowIcon;
     return (
-      <g key={d.id}>
-        {showFronts && <g transform={`translate(${x} 0)`}><FrontG d={d} w={dw} h={FRONT_H} /></g>}
+      <g key={d.id} onClick={() => setSelId(d.id)}>
+        {showFronts && <g transform={`translate(${x} 0)`}><FrontG d={d} w={dw} h={FRONT_H} photo={photoFor(d)} /></g>}
         {showTags && d.kind !== 'space' && (
           <g><rect x={x + 0.4} y={yTag + 0.3} width={dw - 0.8} height={rowTag - 0.6} fill="#ffd200" stroke="#caa500" strokeWidth={0.2} /><text x={x + dw / 2} y={yTag + rowTag / 2 + 0.9} fontSize={2.4} fontWeight={700} fill="#1b2430" textAnchor="middle">{d.tag || '—'}</text></g>
         )}
@@ -503,7 +613,7 @@ export default function PanelBoard({ data, onBack }: { data: PlanData; onBack: (
           let x = 0;
           return (
             <div key={s.key} className="pb-strip">
-              <div className="pb-strip-label pb-no-print">{s.label} · {s.w.toFixed(0)} мм</div>
+              <div className="pb-strip-label pb-no-print">{s.label} · {s.w.toFixed(0)} мм · клик по прибору — выбрать и переименовать</div>
               <svg viewBox={`0 0 ${s.w} ${stripH}`} width={`${s.w}mm`} height={`${stripH}mm`} style={{ display: 'block' }}>
                 <rect x={0} y={0} width={s.w} height={stripH} fill="#fff" stroke="#1b2430" strokeWidth={0.25} strokeDasharray="1.5 1" />
                 {s.devs.map((d) => { const el = stripDev(d, x); x += d.modules * moduleW; return el; })}
@@ -518,14 +628,16 @@ export default function PanelBoard({ data, onBack }: { data: PlanData; onBack: (
 
   const ampOptions = sel ? (sel.kind === 'rcd' ? RCDS : BREAKER_OPTIONS) : BREAKER_OPTIONS;
   const ampsList = sel && !ampOptions.includes(sel.amps) ? [sel.amps, ...ampOptions] : ampOptions;
+  const curPhoto = photos[photoKey];
 
   return (
     <div className="calc-page">
       <svg width="0" height="0" style={{ position: 'absolute' }} aria-hidden>
         <defs>
-          <linearGradient id="pb-body" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stopColor="#f5f5f2" /><stop offset="1" stopColor="#dcddd8" /></linearGradient>
-          <linearGradient id="pb-face" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stopColor="#fbfbf9" /><stop offset="1" stopColor="#ecece7" /></linearGradient>
-          <linearGradient id="pb-lever" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stopColor="#6a6e75" /><stop offset="0.5" stopColor="#4a4d53" /><stop offset="1" stopColor="#33363b" /></linearGradient>
+          <linearGradient id="pb-body" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stopColor="#f2f2ef" /><stop offset="0.5" stopColor="#e6e7e2" /><stop offset="1" stopColor="#d3d4cf" /></linearGradient>
+          <linearGradient id="pb-face" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stopColor="#fdfdfb" /><stop offset="1" stopColor="#ecece7" /></linearGradient>
+          <linearGradient id="pb-win" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stopColor="#b9bab5" /><stop offset="1" stopColor="#9a9b96" /></linearGradient>
+          <linearGradient id="pb-lever" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stopColor="#7a7e85" /><stop offset="0.45" stopColor="#4a4d53" /><stop offset="1" stopColor="#2c2f34" /></linearGradient>
         </defs>
       </svg>
       <style>{CSS + `@media print { @page { size: ${tab === 'labels' ? `${paper.w}mm ${paper.h}mm` : tab === 'scheme' ? 'A4 landscape' : 'A4 portrait'}; margin: ${tab === 'labels' ? '8mm' : '10mm'}; } }`}</style>
@@ -544,6 +656,7 @@ export default function PanelBoard({ data, onBack }: { data: PlanData; onBack: (
             <div className="pb-print">
               <div className="pb-print-h">{current?.name ?? 'Проект'} · Щиток · {spec.totalModules} мод. · корпус ≥ {spec.enclosure} мод.</div>
               {board}
+              {mmBoard}
               {specTable}
             </div>
           )}
@@ -577,6 +690,12 @@ export default function PanelBoard({ data, onBack }: { data: PlanData; onBack: (
                   {[12, 18, 24, 36].map((m) => <option key={m} value={m}>{m}</option>)}
                 </select>
               </label>
+              <label>Ширина модуля, мм
+                <select value={moduleW} onChange={(e) => setModuleW(Number(e.target.value))}>
+                  <option value={17.5}>17.5 (Systeme / Schneider)</option>
+                  <option value={18}>18 (универсальный)</option>
+                </select>
+              </label>
               <div className="muted small">Занято {spec.totalModules} из {spec.capacity} · корпус ≥ {spec.enclosure} мод. · реек с устройствами: {spec.usedRails}</div>
               <div className="pb-row" style={{ marginTop: 6 }}>
                 <button className="btn mini" onClick={addRail}>+ Рейка</button>
@@ -584,6 +703,26 @@ export default function PanelBoard({ data, onBack }: { data: PlanData; onBack: (
               </div>
               <button className="btn" onClick={rebuild}>Пересобрать из линий</button>
               <button className="btn" onClick={exportCsv}>CSV: спецификация щита</button>
+
+              <div className="pb-side-h">Фото приборов</div>
+              <label>Тип прибора
+                <select value={photoKey} onChange={(e) => { setPhotoKey(e.target.value); setPhotoUrl(''); }}>
+                  {IMAGE_KEYS.map((k) => <option key={k.key} value={k.key}>{k.label}</option>)}
+                </select>
+              </label>
+              <div className="pb-row">
+                {curPhoto && loaded.has(photoKey) && <img className="pb-photo-thumb" src={curPhoto} alt="" />}
+                <div className="muted small">{curPhoto ? (loaded.has(photoKey) ? 'фото загружено' : failed.has(photoKey) ? 'не удалось загрузить — будет схема' : 'загрузка…') : 'нет фото — используется схема'}</div>
+              </div>
+              <input placeholder="https://… ссылка на картинку" value={photoUrl} onChange={(e) => setPhotoUrl(e.target.value)} />
+              <div className="pb-row">
+                <button className="btn mini" onClick={() => { if (photoUrl.trim()) setPhoto(photoKey, photoUrl.trim()); }}>Применить URL</button>
+                <button className="btn mini" onClick={() => photoFileRef.current?.click()}>Загрузить файл</button>
+                <button className="btn mini danger" onClick={() => setPhoto(photoKey, '')}>Убрать</button>
+              </div>
+              <input ref={photoFileRef} type="file" accept="image/*" style={{ display: 'none' }} onChange={onPhotoFile} />
+              <div className="muted small">Да: скачайте PNG/JPG автомата с сайта производителя и загрузите — он встанет вместо схемы и напечатается 1:1. Можно и вставить ссылку. Фото хранится в библиотеке браузера.</div>
+
               <div className="pb-side-h">Новое устройство</div>
               <select value={addKind} onChange={(e) => setAddKind(e.target.value as PanelDeviceKind)}>
                 {PANEL_KIND_INFO.map((k) => <option key={k.kind} value={k.kind}>{k.label}</option>)}
@@ -594,6 +733,7 @@ export default function PanelBoard({ data, onBack }: { data: PlanData; onBack: (
                   <div className="pb-side-h">Устройство · {deviceRating(sel)}</div>
                   <label>Обозначение<input value={sel.tag} onChange={(e) => patchDevice(sel.id, { tag: e.target.value })} /></label>
                   <label>Название<input value={sel.name} onChange={(e) => patchDevice(sel.id, { name: e.target.value })} /></label>
+                  <label>Надпись на ленте/схеме<input value={sel.label} onChange={(e) => patchDevice(sel.id, { label: e.target.value })} placeholder={sel.name} /></label>
                   <label>Модулей (18 мм)<input type="number" min={1} max={6} value={sel.modules} onChange={(e) => patchDevice(sel.id, { modules: Math.min(6, Math.max(1, Number(e.target.value) || 1)) })} /></label>
                   {(sel.kind === 'main' || sel.kind === 'breaker' || sel.kind === 'rcd' || sel.kind === 'diff' || sel.kind === 'relay') && (
                     <label>Номинал, А
@@ -650,7 +790,7 @@ export default function PanelBoard({ data, onBack }: { data: PlanData; onBack: (
                   </label>
                   <button className="btn danger" onClick={() => removeDevice(sel.id)}>Удалить устройство</button>
                 </div>
-              ) : <p className="muted" style={{ marginTop: 10 }}>Кликните устройство на рейке, чтобы изменить его параметры.</p>}
+              ) : <p className="muted" style={{ marginTop: 10 }}>Кликните устройство на рейке или на ленте, чтобы изменить его параметры и надпись.</p>}
             </>
           )}
           {tab === 'scheme' && (
@@ -658,7 +798,7 @@ export default function PanelBoard({ data, onBack }: { data: PlanData; onBack: (
               <h3>Схема расключения</h3>
               <div className="muted small">Однолинейная схема строится по расстановке щитка: ввод → УЗИП/реле/счётчик (если есть) → УЗО и дифавтоматы → автоматы линий. Таблица ниже — что откуда подключать (L, N, PE).</div>
               <div className="pb-side-h">Как читать</div>
-              <div className="muted small">Цветная полоса устройства = цвет линии на плане. Под каждым автоматом — имя линии, кабель, мощность и ток. Печать — альбомный A4.</div>
+              <div className="muted small">Цветная полоса устройства = цвет линии на плане. Под каждым автоматом — надпись (или имя линии), кабель, мощность и ток. Печать — альбомный A4.</div>
               <div className="pb-side-h">Группировка</div>
               <div className="muted small">Чтобы посадить несколько автоматов под одно УЗО: на вкладке «Щиток» удалите лишние УЗО и у каждого автомата выберите общее «Питание через УЗО».</div>
             </>
@@ -691,7 +831,7 @@ export default function PanelBoard({ data, onBack }: { data: PlanData; onBack: (
                   {[1, 2, 3].map((z) => <option key={z} value={z}>×{z}</option>)}
                 </select>
               </label>
-              <div className="muted small">Лента печатается 1:1 в мм: фронт прибора → бирка → номинал → иконка → название. Если рейка шире бумаги — она автоматически режется на части. Иконку каждого прибора можно поменять на вкладке «Щиток».</div>
+              <div className="muted small">Лента печатается 1:1 в мм. В диалоге печати поставьте масштаб 100% (не «вписать») и поля «как в странице» — тогда лента ляжет точно в размер. Клик по прибору на ленте выделяет его: надпись меняется в «Щиток» → «Надпись на ленте/схеме».</div>
             </>
           )}
         </div>

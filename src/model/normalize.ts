@@ -13,7 +13,7 @@ function normalizePanel(p: PanelConfig | undefined): PanelConfig | undefined {
     devices: (r.devices ?? []).filter(Boolean).map((d) => ({
       id: d.id || newId(),
       kind: PANEL_KIND_SET.includes(d.kind) ? d.kind : 'breaker',
-      tag: String(d.tag ?? ''), name: String(d.name ?? ''),
+      tag: String(d.tag ?? ''), name: String(d.name ?? ''), label: String(d.label ?? ''),
       modules: Math.min(6, Math.max(1, Math.round(Number(d.modules) || 1))),
       amps: Math.max(0, Number(d.amps) || 0),
       poles: Math.min(4, Math.max(1, Math.round(Number(d.poles) || 1))),
