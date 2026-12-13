@@ -27,8 +27,8 @@ export interface RoutingResult { segments: RouteSegment[]; warnings: string[]; c
 export interface EstimateRow { id: string; section: 'mat' | 'work'; name: string; unit: string; qty: number; price: number; }
 export interface Estimate {
   prices?: Record<string, number>;
-  buy?: Record<string, number>;
   workPrices?: Record<string, number>;
+  buy?: Record<string, number>;
   workBuy?: Record<string, number>;
   hidden?: string[];
   custom?: EstimateRow[];
@@ -38,6 +38,9 @@ export interface Estimate {
   vatPercent?: number;
   roundQty?: number;
   hideDetails?: boolean;
+  /* Сборка сметы вручную: по умолчанию смета пуста, строки добавляются из расчёта проекта. */
+  manual?: boolean;
+  picked?: string[];
 }
 export interface ProjectSettings {
   ceilingMm: number; wallOffsetMm: number; reservePercent: number; voltage: number; maxBoxCables: number;

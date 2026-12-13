@@ -1,13 +1,16 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import type { EstimateRow } from '../model/types';
-import { DEFAULT_MATERIAL_PRICES, ESTIMATE_TEMPLATES, WORK_CATALOG } from '../calc/prices';
+import { DEFAULT_MATERIAL_PRICES, ESTIMATE_TEMPLATES, WORK_CATALOG, composeEstimate } from '../calc/prices';
+import { calcAll } from '../calc/electric';
 import { newId } from '../model/helpers';
-import { materialCatalog, useEstimateConfig } from '../state/estimateStore';
-import { tgChats, useTelegram } from '../state/telegram';
+import { materialCatalog, resolveEstimate, useEstimateConfig } from '../state/estimateStore';
+import { useTelegram } from '../state/telegram';
+import { useAppStore } from '../state/store';
 import { classifyItem, DEFAULT_GROUPS } from '../calc/excelImport';
-import ExcelImport, { Dialog, EST_CSS, money } from '../ui/ExcelImport';
+import ExcelImport, { Dialog, EST_CSS, money, type SlimLine } from '../ui/ExcelImport';
+import { RecipientsDialog } from '../ui/TelegramDialogs';
 
-type Tab = 'mat' | 'work' | 'custom' | 'tg' | 'preview';
+type Tab = 'mat' | 'work' | 'custom' | 'preview';
 interface Pos { key: string; section: 'mat' | 'work' | 'custom'; name: string; base: string; unit: string; def: number; price: number; hidden: boolean; extra: boolean; rowId?: string; qty?: number; }
 
 const PAGE_CSS = `
@@ -29,12 +32,6 @@ const PAGE_CSS = `
 .de-tab{padding:7px 13px;border-radius:9px;border:1px solid #e3dacb;background:#fffdf8;cursor:pointer;font-weight:600;font-size:12.5px;color:#6f6455}
 .de-tab.on{background:linear-gradient(135deg,#c2622c,#e08a3c);color:#fff;border-color:transparent;box-shadow:0 5px 16px rgba(194,98,44,.3)}
 .de-status{padding:7px 14px;border-top:1px solid #e3dacb;background:#fffdf8;font-size:11.5px;color:#6f6455}
-/* Полная страница: список групп во всю высоту, колонки сбалансированы, имена не растягиваются. */
-.de-page .scroll.tall{max-height:none;overflow:visible}
-.de-page table{table-layout:auto}
-.de-page td input[type=text]{max-width:520px}
-.de-page td input[type=number]{max-width:110px}
-.de-page th:first-child,.de-page td:first-child{width:26px}
 @media(max-width:900px){.de-body{grid-template-columns:1fr}.de-side{display:none}}
 `;
 
@@ -58,6 +55,7 @@ export default function DefaultEstimate({ onBack }: { onBack: () => void }) {
   const resetAll = useEstimateConfig((s) => s.resetAll);
   const resetCoefs = useEstimateConfig((s) => s.resetCoefs);
   const tg = useTelegram();
+  const projects = useAppStore((s) => s.projects);
 
   const [tab, setTab] = useState<Tab>('mat');
   const [q, setQ] = useState('');
@@ -73,8 +71,9 @@ export default function DefaultEstimate({ onBack }: { onBack: () => void }) {
   const [renaming, setRenaming] = useState<string | null>(null);
   const [renameVal, setRenameVal] = useState('');
   const [xl, setXl] = useState(false);
+  const [tgOpen, setTgOpen] = useState(false);
+  const [previewId, setPreviewId] = useState('');
   const [msg, setMsg] = useState('');
-  const [sample, setSample] = useState({ cable: 120, points: 20, boxes: 8 });
 
   const positions: Pos[] = useMemo(() => {
     const mats: Pos[] = materialCatalog(cfg).map((n) => ({
@@ -96,7 +95,7 @@ export default function DefaultEstimate({ onBack }: { onBack: () => void }) {
   }, [cfg]);
 
   const groupOf = (p: Pos) => cfg.groups[p.key] ?? classifyItem(p.base, p.section);
-  const tabPos = positions.filter((p) => p.section === (tab === 'custom' ? 'custom' : tab));
+  const tabPos = positions.filter((p) => p.section === (tab === 'custom' ? 'custom' : tab === 'preview' ? 'mat' : tab));
   const visible = tabPos.filter((p) => (showHidden || !p.hidden) && (!q.trim() || p.name.toLowerCase().includes(q.trim().toLowerCase()) || groupOf(p).toLowerCase().includes(q.trim().toLowerCase())));
   const groups = useMemo(() => {
     const present = [...new Set(visible.map(groupOf))];
@@ -142,12 +141,18 @@ export default function DefaultEstimate({ onBack }: { onBack: () => void }) {
     r.readAsText(f, 'utf-8');
   };
 
-  const sampleMat = sample.cable * (cfg.prices['ВВГнг(А)-LS 3×2.5'] ?? DEFAULT_MATERIAL_PRICES['ВВГнг(А)-LS 3×2.5'] ?? 0)
-    + sample.points * (cfg.prices['Подрозетник (лунка)'] ?? 18) + sample.boxes * (cfg.prices['Коробка распределительная (ручная)'] ?? 45);
-  const sampleWork = sample.cable * (cfg.workPrices['W-CAB-CEIL'] ?? 45) + sample.points * (cfg.workPrices['W-POD'] ?? 120) + sample.boxes * (cfg.workPrices['W-BOX-MNT'] ?? 250);
-  const markup = sampleMat * cfg.markupPercent / 100;
-  const workAdj = sampleWork * (cfg.laborK - 1);
-  const vat = (sampleMat + markup + sampleWork + workAdj) * cfg.vatPercent / 100;
+  /* Предпросмотр на реальном заказе: состав сметы заказа + общие настройки. */
+  const previewProject = projects.find((p) => p.id === previewId) ?? projects[0] ?? null;
+  const preview = useMemo(() => {
+    if (!previewProject) return null;
+    const calcs = calcAll(previewProject.data);
+    const eff = resolveEstimate(previewProject.data.estimate, cfg);
+    const est = composeEstimate(previewProject.data, calcs, eff);
+    return { est, count: est.lines.length };
+  }, [previewProject, cfg]);
+
+  const slim = (section: 'mat' | 'work'): SlimLine[] =>
+    positions.filter((p) => p.section === section).map((p) => ({ key: p.key, baseName: p.base, name: p.name, unit: p.unit, price: p.price }));
 
   const renderTable = (rows: Pos[]) => (
     <table>
@@ -215,6 +220,7 @@ export default function DefaultEstimate({ onBack }: { onBack: () => void }) {
         <div><div className="t">Смета по умолчанию</div><div className="s">Действует для всех заказов · из неё вручную собирается смета объекта</div></div>
         <span style={{ flex: 1 }} />
         {msg && <span className="pill ok">{msg}</span>}
+        <button className="btn" onClick={() => setTgOpen(true)}>Получатели и токен</button>
         <button className="btn te" onClick={() => setXl(true)}>Импорт Excel</button>
         <button className="btn" onClick={exportCfg}>Экспорт настроек</button>
         <label className="btn" style={{ cursor: 'pointer' }}>Импорт настроек<input type="file" accept=".json" style={{ display: 'none' }} onChange={(e) => importCfg(e.target.files?.[0] ?? null)} /></label>
@@ -275,9 +281,9 @@ export default function DefaultEstimate({ onBack }: { onBack: () => void }) {
 
         <div className="de-main">
           <div className="de-tabs">
-            {([['mat', 'Материалы'], ['work', 'Работы'], ['custom', 'Общие строки'], ['tg', 'Получатели Telegram'], ['preview', 'Предпросмотр']] as [Tab, string][]).map(([k, label]) => (
+            {([['mat', 'Материалы'], ['work', 'Работы'], ['custom', 'Общие строки'], ['preview', 'Предпросмотр']] as [Tab, string][]).map(([k, label]) => (
               <button key={k} className={tab === k ? 'de-tab on' : 'de-tab'} onClick={() => setTab(k)}>
-                {label} ({k === 'mat' ? positions.filter((p) => p.section === 'mat').length : k === 'work' ? positions.filter((p) => p.section === 'work').length : k === 'custom' ? cfg.custom.length : k === 'tg' ? tg.recipients.length : 0})
+                {label} ({k === 'mat' ? positions.filter((p) => p.section === 'mat').length : k === 'work' ? positions.filter((p) => p.section === 'work').length : k === 'custom' ? cfg.custom.length : projects.length})
               </button>
             ))}
           </div>
@@ -319,46 +325,46 @@ export default function DefaultEstimate({ onBack }: { onBack: () => void }) {
             </div>
           )}
 
-          {tab === 'tg' && (
-            <div className="de-card">
-              <h4>Получатели и токен<span className="n">{tg.recipients.length}</span></h4>
-              <div className="row">
-                <div style={{ flex: '1 1 260px' }}><input type="text" value={tg.cfg.token} placeholder="Токен бота" onChange={(e) => tg.setCfg({ token: e.target.value })} /></div>
-                <button className="btn te" onClick={() => { void tgChats(tg.cfg.token).then((c) => tg.setFound(c)).catch(() => setMsg('Не удалось получить чаты')); }}>Найти чаты</button>
-              </div>
-              <div className="scroll" style={{ marginTop: 10 }}>
-                <table>
-                  <thead><tr><th>Чат</th><th style={{ width: 150 }}>chat_id</th><th style={{ width: 90 }} /></tr></thead>
-                  <tbody>
-                    {tg.recipients.map((r) => (
-                      <tr key={r.id}><td>{r.title}</td><td className="num">{r.chatId}</td><td><button className="btn mini dgr" onClick={() => tg.removeRecipient(r.id)}>×</button></td></tr>
-                    ))}
-                    {tg.found.map((f) => (
-                      <tr key={'f' + f.id}><td>{f.title}</td><td className="num">{f.id}</td><td><button className="btn mini" onClick={() => tg.addRecipient(f.id, f.title)}>добавить</button></td></tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            </div>
-          )}
-
           {tab === 'preview' && (
             <div className="de-card">
-              <h4>Предпросмотр: как коэффициенты влияют на заказ<span className="n">пример</span></h4>
-              <div className="row">
-                <div style={{ width: 200 }}><label className="muted">Кабель, м · {sample.cable}</label><input type="range" min={0} max={400} value={sample.cable} onChange={(e) => setSample((s) => ({ ...s, cable: Number(e.target.value) }))} /></div>
-                <div style={{ width: 200 }}><label className="muted">Точек · {sample.points}</label><input type="range" min={0} max={60} value={sample.points} onChange={(e) => setSample((s) => ({ ...s, points: Number(e.target.value) }))} /></div>
-                <div style={{ width: 200 }}><label className="muted">Коробок · {sample.boxes}</label><input type="range" min={0} max={30} value={sample.boxes} onChange={(e) => setSample((s) => ({ ...s, boxes: Number(e.target.value) }))} /></div>
+              <h4>Предпросмотр на реальном заказе<span className="n">{preview ? preview.count + ' позиций' : 'нет заказов'}</span></h4>
+              <div className="row" style={{ marginBottom: 10 }}>
+                <div style={{ flex: '1 1 260px' }}>
+                  <select value={previewProject?.id ?? ''} onChange={(e) => setPreviewId(e.target.value)}>
+                    {projects.map((p) => <option key={p.id} value={p.id}>{p.name}{p.address ? ' · ' + p.address : ''}</option>)}
+                  </select>
+                </div>
+                <span className="muted">Показан состав сметы заказа (выбранные строки) с общими настройками и правками заказа.</span>
               </div>
-              <table style={{ marginTop: 10 }}>
-                <tbody>
-                  <tr><th>Материалы</th><td className="num">{money(sampleMat)} ₽</td></tr>
-                  <tr><th>Наценка {cfg.markupPercent}%</th><td className="num">{money(markup)} ₽</td></tr>
-                  <tr><th>Работы ×{cfg.laborK.toFixed(2)}</th><td className="num">{money(sampleWork + workAdj)} ₽</td></tr>
-                  <tr><th>НДС {cfg.vatPercent}%</th><td className="num">{money(vat)} ₽</td></tr>
-                  <tr><th>Итого</th><td className="num"><b>{money(sampleMat + markup + sampleWork + workAdj + vat)} ₽</b></td></tr>
-                </tbody>
-              </table>
+              {preview ? (
+                <>
+                  <table>
+                    <tbody>
+                      <tr><th>Материалы</th><td className="num">{money(preview.est.totals.mat)} ₽</td></tr>
+                      {preview.est.totals.markup > 0 && <tr><th>Наценка {cfg.markupPercent}%</th><td className="num">{money(preview.est.totals.markup)} ₽</td></tr>}
+                      <tr><th>Работы ×{cfg.laborK.toFixed(2)}</th><td className="num">{money(preview.est.totals.work)} ₽</td></tr>
+                      {preview.est.totals.vat > 0 && <tr><th>НДС {cfg.vatPercent}%</th><td className="num">{money(preview.est.totals.vat)} ₽</td></tr>}
+                      <tr><th>ИТОГО</th><td className="num"><b>{money(preview.est.totals.total)} ₽</b></td></tr>
+                    </tbody>
+                  </table>
+                  <div className="scroll" style={{ marginTop: 10 }}>
+                    <table>
+                      <thead><tr><th>Позиция</th><th style={{ width: 64 }}>Ед.</th><th style={{ width: 80 }}>Кол-во</th><th style={{ width: 96 }}>Цена, ₽</th><th style={{ width: 104 }}>Сумма, ₽</th></tr></thead>
+                      <tbody>
+                        {preview.est.lines.map((l) => (
+                          <tr key={l.key}>
+                            <td>{l.name}</td>
+                            <td>{l.unit}</td>
+                            <td className="num">{l.qty}</td>
+                            <td className="num">{money(l.price)}</td>
+                            <td className="num">{money(l.sum)}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </>
+              ) : <div className="empty">Нет заказов для предпросмотра. Создайте проект на экране списка.</div>}
             </div>
           )}
         </div>
@@ -368,19 +374,37 @@ export default function DefaultEstimate({ onBack }: { onBack: () => void }) {
         Общих цен: {Object.keys(cfg.prices).length} материалов · {Object.keys(cfg.workPrices).length} работ · переименований {Object.keys(cfg.renames).length} · скрыто {cfg.hidden.length} · групп {Object.keys(cfg.groups).length} · наценка {cfg.markupPercent}% · работы ×{cfg.laborK.toFixed(2)} · НДС {cfg.vatPercent}%
       </div>
 
-      <ExcelImport open={xl} onClose={() => setXl(false)} matLines={positions.filter((p) => p.section === 'mat').map((p) => ({ key: p.key, baseName: p.base, name: p.name, unit: p.unit, price: p.price } as never))} workLines={positions.filter((p) => p.section === 'work').map((p) => ({ key: p.key, baseName: p.base, name: p.name, unit: p.unit, price: p.price } as never))} />
+      <ExcelImport open={xl} onClose={() => setXl(false)} matLines={slim('mat')} workLines={slim('work')} />
+      <RecipientsDialog
+        open={tgOpen} onClose={() => setTgOpen(false)}
+        token={tg.cfg.token} chatId={tg.cfg.chatId}
+        recipients={tg.recipients} found={tg.found} busy={tg.busy}
+        onToken={(v) => tg.setCfg({ token: v })} onChatId={(v) => tg.setCfg({ chatId: v })}
+        onAdd={(id, title) => tg.addRecipient(id, title)} onRemove={(id) => tg.removeRecipient(id)}
+        onFound={(v) => tg.setFound(v)} onBusy={(v) => tg.setBusy(v)}
+      />
     </div>
   );
 }
 
-/* Ручной выбор позиций из сметы по умолчанию для конкретного заказа. */
-export function PositionsPicker({ open, onClose, onAdd, existing }: { open: boolean; onClose: () => void; onAdd: (rows: EstimateRow[]) => void; existing: string[] }) {
+/* Выбор позиций сметы по умолчанию для заказа.
+   В режиме onPick отмечает строки расчёта (количество/цена придут из проекта);
+   в режиме onAdd добавляет произвольные строки с ручным количеством. */
+export function PositionsPicker({ open, onClose, onAdd, existing, picked, onPick }: {
+  open: boolean; onClose: () => void; onAdd?: (rows: EstimateRow[]) => void; existing: string[];
+  picked?: string[]; onPick?: (keys: string[]) => void;
+}) {
   const cfg = useEstimateConfig((s) => s.cfg);
   const [q, setQ] = useState('');
   const [sec, setSec] = useState<'all' | 'mat' | 'work'>('all');
   const [sel, setSel] = useState<Record<string, boolean>>({});
   const [qty, setQty] = useState<Record<string, number>>({});
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
+
+  useEffect(() => {
+    if (open && onPick) setSel(Object.fromEntries((picked ?? []).map((k) => [k, true])));
+    if (open && !onPick) setSel({});
+  }, [open, onPick, picked]);
 
   const rows = useMemo(() => {
     const mats = materialCatalog(cfg).filter((n) => !cfg.hidden.includes('m:' + n)).map((n) => ({
@@ -405,18 +429,21 @@ export function PositionsPicker({ open, onClose, onAdd, existing }: { open: bool
   if (!open) return null;
   return (
     <Dialog
-      title="Позиции из сметы по умолчанию"
-      sub="Отметьте нужные позиции и количества — они добавятся в смету этого заказа."
+      title={onPick ? 'Состав сметы заказа' : 'Позиции из сметы по умолчанию'}
+      sub={onPick
+        ? 'Отметьте строки расчёта проекта: количество и цена подтянутся автоматически. Снятие галочки убирает строку из сметы.'
+        : 'Отметьте нужные позиции и количества — они добавятся в смету этого заказа.'}
       onClose={onClose}
       footer={<>
         <span className="muted">Выбрано: {chosen.length}</span>
         <span style={{ flex: 1 }} />
         <button className="btn" onClick={onClose}>Закрыть</button>
-        <button className="btn pri" disabled={!chosen.length} onClick={() => {
-          onAdd(chosen.map((r) => ({ id: newId(), section: r.section === 'work' ? 'work' : 'mat', name: r.name, unit: r.unit, qty: qty[r.key] ?? 1, price: r.price })));
+        <button className="btn pri" disabled={!chosen.length && !onPick} onClick={() => {
+          if (onPick) { onPick(chosen.map((r) => r.key)); onClose(); return; }
+          onAdd?.(chosen.map((r) => ({ id: newId(), section: r.section === 'work' ? 'work' : 'mat', name: r.name, unit: r.unit, qty: qty[r.key] ?? 1, price: r.price })));
           setSel({});
           onClose();
-        }}>Добавить в заказ ({chosen.length})</button>
+        }}>{onPick ? `Применить состав (${chosen.length})` : `Добавить в заказ (${chosen.length})`}</button>
       </>}
     >
       <div className="de-card">
@@ -443,7 +470,7 @@ export function PositionsPicker({ open, onClose, onAdd, existing }: { open: bool
                 </div>
                 {open && (
                   <table>
-                    <thead><tr><th style={{ width: 34 }}></th><th>Позиция</th><th style={{ width: 64 }}>Ед.</th><th style={{ width: 96 }}>Цена, ₽</th><th style={{ width: 90 }}>Кол-во</th></tr></thead>
+                    <thead><tr><th style={{ width: 34 }}></th><th>Позиция</th><th style={{ width: 64 }}>Ед.</th><th style={{ width: 96 }}>Цена, ₽</th><th style={{ width: 90 }}>{onPick ? 'Кол-во' : 'Кол-во'}</th></tr></thead>
                     <tbody>
                       {list.map((r) => (
                         <tr key={r.key}>
@@ -451,7 +478,9 @@ export function PositionsPicker({ open, onClose, onAdd, existing }: { open: bool
                           <td>{r.name}{existing.includes(r.name) && <span className="pill ok" style={{ marginLeft: 6, padding: '1px 7px' }}>уже в заказе</span>}</td>
                           <td>{r.unit}</td>
                           <td className="num">{money(r.price)}</td>
-                          <td><input type="number" step="any" min={0} value={qty[r.key] ?? 1} onChange={(e) => setQty((s) => ({ ...s, [r.key]: Number(e.target.value) || 0 }))} /></td>
+                          <td>{onPick
+                            ? <span className="muted">из проекта</span>
+                            : <input type="number" step="any" min={0} value={qty[r.key] ?? 1} onChange={(e) => setQty((s) => ({ ...s, [r.key]: Number(e.target.value) || 0 }))} />}</td>
                         </tr>
                       ))}
                     </tbody>

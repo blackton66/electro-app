@@ -101,7 +101,7 @@ export const ESTIMATE_TEMPLATES: { id: string; name: string; rows: TemplateRow[]
   { id: 'delivery', name: 'Доставка и подъём материалов', rows: [{ section: 'mat', name: 'Доставка и подъём материалов', unit: 'рейс', qty: 1, price: 1500 }] },
   { id: 'demo', name: 'Демонтаж старой электрики', rows: [{ section: 'work', name: 'Демонтаж существующей проводки и точек', unit: 'точка', qty: 10, price: 250 }] },
   { id: 'design', name: 'Проект и исполнительная документация', rows: [{ section: 'work', name: 'Рабочий проект, схемы, исполнительная документация', unit: 'компл', qty: 1, price: 12000 }] },
-  { id: 'shtrob', name: 'Штробление и заделка (укрупнённо)', rows: [{ section: 'work', name: 'Штробление стен и заделка штроб (доп. объём)', unit: 'м', qty: 20, price: 350 }] },
+  { id: 'shtrob', name: 'Штробление и заделка (укрупнённо)', rows: [{ section: 'work', name: 'Штробление и заделка штроб (доп. объём)', unit: 'м', qty: 20, price: 350 }] },
 ];
 
 export const roundUp = (q: number, step: number) => (step > 0 ? Math.ceil(q / step) * step : Math.round(q * 100) / 100);
@@ -162,6 +162,22 @@ export function buildEstimate(data: PlanData, calcs: CircuitCalc[], eff: Effecti
   eff.globalCustom.forEach((r) => pushCustom(r, true));
   eff.localCustom.forEach((r) => pushCustom(r, false));
 
+  const mat = lines.filter((l) => l.section === 'mat').reduce((s, l) => s + l.sum, 0);
+  const workBase = lines.filter((l) => l.section === 'work').reduce((s, l) => s + l.sum, 0);
+  const markup = mat * (eff.markupPercent / 100);
+  const laborAdj = workBase * (eff.laborK - 1);
+  const work = workBase + laborAdj;
+  const vat = (mat + markup + work) * (eff.vatPercent / 100);
+  return { lines, totals: { mat, work, markup, laborAdj, vat, total: mat + markup + work + vat } };
+}
+
+/* Состав сметы заказа: ручной режим (по умолчанию) — только добавленные строки расчёта + свои строки;
+   авторежим — все строки расчёта кроме скрытых. Итоги считаются по составу. */
+export function composeEstimate(data: PlanData, calcs: CircuitCalc[], eff: Effective): { lines: EstLine[]; totals: EstTotals } {
+  const full = buildEstimate(data, calcs, eff);
+  const manual = data.estimate?.manual !== false;
+  const picked = new Set(data.estimate?.picked ?? []);
+  const lines = full.lines.filter((l) => (l.custom ? true : manual ? picked.has(l.key) : true));
   const mat = lines.filter((l) => l.section === 'mat').reduce((s, l) => s + l.sum, 0);
   const workBase = lines.filter((l) => l.section === 'work').reduce((s, l) => s + l.sum, 0);
   const markup = mat * (eff.markupPercent / 100);

@@ -1,10 +1,12 @@
 import { useEffect, useRef, useState } from 'react';
-import type { EstLine } from '../calc/prices';
 import { DEFAULT_MATERIAL_PRICES, MATERIAL_CATALOG } from '../calc/prices';
 import { useEstimateConfig } from '../state/estimateStore';
 import { classifyItem, matchMaterial, matchWork, readEstimateWorkbook, unitPriceOfRow, type PriceRow, type WorkbookData } from '../calc/excelImport';
 
 export const money = (n: number) => new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 2 }).format(n);
+
+/* Минимальный контракт строки сметы: хватает и EstLine, и позициям каталога. */
+export interface SlimLine { key: string; baseName: string; name: string; unit: string; price: number; }
 
 /* Стили применяются и к диалогу (.de), и к полноэкранной смете по умолчанию (.de-page),
    иначе таблицы/инпуты на странице не получали ширину и оставались узкими. */
@@ -91,7 +93,7 @@ export function Dialog({ title, sub, onClose, footer, children }: { title: strin
   );
 }
 
-interface Props { open: boolean; onClose: () => void; matLines: EstLine[]; workLines: EstLine[]; }
+interface Props { open: boolean; onClose: () => void; matLines: SlimLine[]; workLines: SlimLine[]; }
 
 /* Импорт Excel редактирует СМЕТУ ПО УМОЛЧАНИЮ (общие цены/названия/каталог/группы). */
 export default function ExcelImport({ open, onClose, matLines, workLines }: Props) {

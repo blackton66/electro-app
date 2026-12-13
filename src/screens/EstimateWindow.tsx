@@ -2,7 +2,7 @@ import { useMemo, useState } from 'react';
 import type { Estimate, EstimateRow } from '../model/types';
 import { newId } from '../model/helpers';
 import { calcAll } from '../calc/electric';
-import { buildEstimate, ESTIMATE_TEMPLATES, roundUp, type Src } from '../calc/prices';
+import { composeEstimate, ESTIMATE_TEMPLATES, roundUp, type Src } from '../calc/prices';
 import { resolveEstimate, useEstimateConfig } from '../state/estimateStore';
 import { estimateHtml, money, tgChats, tgMessage, useTelegram, type EstimateLine } from '../state/telegram';
 import { useAppStore } from '../state/store';
@@ -58,7 +58,7 @@ const saveFile = (name: string, text: string, mime: string) => {
 };
 const csv = (rows: (string | number)[][]) => rows.map((r) => r.map((v) => `"${String(v).replace(/"/g, '""')}"`).join(';')).join('\r\n');
 
-/* Смета заказа: отдельное окно формирования и правки сметы. */
+/* Смета заказа: отдельное окно. По умолчанию пуста и собирается добавлением строк расчёта проекта. */
 export default function EstimateWindow({ onBack }: { onBack: () => void }) {
   const updateCurrent = useAppStore((s) => s.updateCurrent);
   const current = useAppStore((s) => s.current);
@@ -76,15 +76,15 @@ export default function EstimateWindow({ onBack }: { onBack: () => void }) {
   const calcs = useMemo(() => (data ? calcAll(data) : []), [data]);
   const local: Estimate = data?.estimate ?? {};
   const eff = useMemo(() => resolveEstimate(local, cfg), [local, cfg]);
-  const est = useMemo(() => (data ? buildEstimate(data, calcs, eff) : { lines: [], totals: { mat: 0, work: 0, markup: 0, laborAdj: 0, vat: 0, total: 0 } }), [data, calcs, eff]);
-  const lines = est.lines;
-  const totals = est.totals;
+  const comp = useMemo(() => (data ? composeEstimate(data, calcs, eff) : { lines: [], totals: { mat: 0, work: 0, markup: 0, laborAdj: 0, vat: 0, total: 0 } }), [data, calcs, eff]);
+  const lines = comp.lines;
+  const totals = comp.totals;
+  const manualMode = local.manual !== false;
+  const picked = local.picked ?? [];
   const project = current?.name ?? 'Проект';
   const address = current?.address ?? '';
   const tgLines: EstimateLine[] = lines.map((l) => ({ section: l.section === 'mat' ? 'Материал' : 'Работа', name: l.name, unit: l.unit, qty: l.qty, price: l.price, sum: l.sum }));
   const html = useMemo(() => estimateHtml(project, address, tgLines, totals), [project, address, tgLines, totals]);
-  const autoKeys = useMemo(() => lines.filter((l) => !l.custom).map((l) => l.key), [lines]);
-  const manualMode = autoKeys.length > 0 && autoKeys.every((k) => (local.hidden ?? []).includes(k));
 
   if (!data) return null;
 
@@ -109,9 +109,10 @@ export default function EstimateWindow({ onBack }: { onBack: () => void }) {
   };
   const hideLocal = (key: string) => setEst({ hidden: [...new Set([...(local.hidden ?? []), key])] });
   const unhideLocal = (key: string) => setEst({ hidden: (local.hidden ?? []).filter((k) => k !== key) });
+  const removePicked = (key: string) => setEst({ picked: picked.filter((k) => k !== key) });
+  const setPicked = (keys: string[]) => setEst({ picked: keys });
   const addCustom = (section: 'mat' | 'work') =>
     setEst({ custom: [...(local.custom ?? []), { id: newId(), section, name: section === 'mat' ? 'Расходные материалы (заказ)' : 'Дополнительные работы (заказ)', unit: 'компл', qty: 1, price: 0 }] });
-  const addRows = (rows: EstimateRow[]) => setEst({ custom: [...(local.custom ?? []), ...rows] });
   const patchCustom = (id: string, p: Partial<EstimateRow>) => setEst({ custom: (local.custom ?? []).map((r) => (r.id === id ? { ...r, ...p } : r)) });
   const delCustom = (id: string) => setEst({ custom: (local.custom ?? []).filter((r) => r.id !== id) });
   const applyTemplate = () => {
@@ -120,21 +121,16 @@ export default function EstimateWindow({ onBack }: { onBack: () => void }) {
     setEst({ custom: [...(local.custom ?? []), ...t.rows.map((r) => ({ id: newId(), section: r.section, name: r.name, unit: r.unit, qty: r.qty, price: r.price }))] });
   };
   const resetLocalAll = () => {
-    if (confirm('Сбросить правки этого заказа к смете по умолчанию?')) updateCurrent((p) => ({ ...p, data: { ...p.data, estimate: {} } }));
-  };
-  const setManual = (on: boolean) => {
-    const cur = new Set(local.hidden ?? []);
-    if (on) autoKeys.forEach((k) => cur.add(k));
-    else autoKeys.forEach((k) => cur.delete(k));
-    setEst({ hidden: [...cur] });
-    if (on) setPickOpen(true);
+    if (confirm('Сбросить состав и правки этого заказа к смете по умолчанию?')) updateCurrent((p) => ({ ...p, data: { ...p.data, estimate: {} } }));
   };
   const localOverrideCount =
     Object.keys(local.prices ?? {}).length + Object.keys(local.workPrices ?? {}).length +
     Object.keys(local.buy ?? {}).length + Object.keys(local.workBuy ?? {}).length +
     (local.custom?.length ?? 0) + (local.hidden?.length ?? 0) + Object.keys(local.renames ?? {}).length +
-    ['markupPercent', 'laborK', 'vatPercent', 'roundQty'].filter((k) => (local as Record<string, unknown>)[k] !== undefined).length;
+    (local.picked?.length ?? 0) +
+    ['markupPercent', 'laborK', 'vatPercent', 'roundQty', 'hideDetails', 'manual'].filter((k) => (local as Record<string, unknown>)[k] !== undefined).length;
   const hiddenLocal = (local.hidden ?? []).filter((k) => !(cfg.hidden ?? []).includes(k));
+  const autoRowCount = lines.filter((l) => !l.custom).length;
 
   const exportEstimate = () => saveFile('estimate.csv', csv([
     ['Раздел', 'Наименование', 'Ед.', 'Расчёт', 'К оплате', 'Цена', 'Сумма', 'Источник цены'],
@@ -183,14 +179,18 @@ export default function EstimateWindow({ onBack }: { onBack: () => void }) {
             <td className="muted">{l.calcQty}</td>
             <td>
               <input style={inp} type="number" step="any" value={l.qty} onChange={(e) => setKey(buyField, rawKey, Number(e.target.value) || 0)} />
-              {l.qtySrc === 'local' && <button className="btn mini" onClick={() => dropKey(buyField, rawKey)}>↺</button>}
+              {l.qtySrc === 'local' && <button className="btn mini" title="Вернуть количество из расчёта проекта" onClick={() => dropKey(buyField, rawKey)}>↺</button>}
             </td>
             <td>
               <input style={inp} type="number" step="any" value={l.price} onChange={(e) => setKey(priceField, rawKey, Number(e.target.value) || 0)} />
-              {l.priceSrc === 'local' && <button className="btn mini" onClick={() => dropKey(priceField, rawKey)}>×</button>}
+              {l.priceSrc === 'local' && <button className="btn mini" title="Вернуть цену сметы по умолчанию" onClick={() => dropKey(priceField, rawKey)}>×</button>}
             </td>
             <td style={{ fontWeight: 700 }}>{money(l.sum)}</td>
-            <td className="no-print"><button className="btn mini" onClick={() => hideLocal(l.key)}>скрыть</button></td>
+            <td className="no-print">
+              {manualMode
+                ? <button className="btn mini" title="Убрать строку из состава сметы" onClick={() => removePicked(l.key)}>убрать</button>
+                : <button className="btn mini" onClick={() => hideLocal(l.key)}>скрыть</button>}
+            </td>
           </tr>
         );
       })}
@@ -221,10 +221,10 @@ export default function EstimateWindow({ onBack }: { onBack: () => void }) {
       <style>{EST_CSS}{EW_CSS}</style>
       <div className="ew-top no-print">
         <button className="btn" onClick={onBack}>← К расчётам</button>
-        <div><div className="t">Смета заказа — {project}</div><div className="s">Отдельное окно формирования сметы · правки действуют только в этом заказе</div></div>
+        <div><div className="t">Смета заказа — {project}</div><div className="s">{manualMode ? 'Состав собирается вручную: строки тянут количество и цену из расчёта проекта' : 'Авто по плану: все строки расчёта, кроме скрытых'}</div></div>
         <span style={{ flex: 1 }} />
-        <button className="btn" onClick={() => setPickOpen(true)}>Выбрать позиции</button>
-        <button className={manualMode ? 'btn active' : 'btn'} onClick={() => setManual(!manualMode)}>{manualMode ? 'Вернуть авто по плану' : 'Формировать вручную'}</button>
+        <button className="btn pri" onClick={() => setPickOpen(true)}>Выбрать позиции</button>
+        <button className="btn" onClick={() => setEst({ manual: !manualMode })}>{manualMode ? 'Авто по плану' : 'Формировать вручную'}</button>
         <button className="btn" onClick={() => setSyncOpen(true)}>Цены с сайта</button>
         <button className="btn" onClick={() => setTgOpen(true)}>Получатели и токен</button>
         <button className="btn" onClick={exportEstimate}>CSV: смета</button>
@@ -238,9 +238,20 @@ export default function EstimateWindow({ onBack }: { onBack: () => void }) {
           <div style={statBox}><b style={statNum}>{money(totals.mat)}</b><span className="muted small">₽ материалы</span></div>
           <div style={statBox}><b style={statNum}>{money(totals.work)}</b><span className="muted small">₽ работы</span></div>
           <div style={statBox}><b style={statNum}>{money(totals.total)}</b><span className="muted small">₽ итого</span></div>
+          <div style={statBox}><b style={{ ...statNum, fontSize: 15 }}>{lines.length}</b><span className="muted small">строк в смете</span></div>
           <div style={statBox}><b style={{ ...statNum, fontSize: 15 }}>{localOverrideCount}</b><span className="muted small">правок в заказе</span></div>
-          <div style={statBox}><b style={{ ...statNum, fontSize: 15 }}>{manualMode ? 'вручную' : 'авто'}</b><span className="muted small">режим формирования</span></div>
         </div>
+
+        {manualMode && autoRowCount === 0 && (
+          <div className="ew-card no-print">
+            <h4>Смета пуста<span className="n">добавьте строки</span></h4>
+            <div className="muted" style={{ marginBottom: 8 }}>
+              Нажмите «Выбрать позиции» и отметьте нужные материалы и работы — они появятся здесь с количеством и ценой из расчёта проекта и сметы по умолчанию.
+              Свои произвольные строки добавляются кнопками «+ строка заказа» в таблицах ниже.
+            </div>
+            <button className="btn pri" onClick={() => setPickOpen(true)}>Выбрать позиции</button>
+          </div>
+        )}
 
         <div className="ew-card no-print">
           <h4>Коэффициенты этого заказа<span className="n">пустое поле = значение по умолчанию</span></h4>
@@ -252,7 +263,7 @@ export default function EstimateWindow({ onBack }: { onBack: () => void }) {
             <button className="btn mini" onClick={() => addCustom('mat')}>+ материал</button>
             <button className="btn mini" onClick={() => addCustom('work')}>+ работа</button>
             <span style={{ flex: 1 }} />
-            <button className="btn dgr" onClick={resetLocalAll} disabled={localOverrideCount === 0}>Сбросить к смете по умолчанию</button>
+            <button className="btn dgr" onClick={resetLocalAll} disabled={localOverrideCount === 0}>Сбросить состав и правки</button>
           </div>
           <div className="form-row">
             <label>Наценка, % <span style={chip(eff.coefSrc.markup)}>{srcLabel(eff.coefSrc.markup)}</span>
@@ -268,7 +279,11 @@ export default function EstimateWindow({ onBack }: { onBack: () => void }) {
               <input type="number" step="1" value={local.roundQty ?? ''} placeholder={String(cfg.roundQty)} onChange={(e) => setEst({ roundQty: e.target.value === '' ? undefined : Number(e.target.value) })} />
             </label>
           </div>
-          <div className="muted small" style={{ marginTop: 8 }}>Пример округления: 133 м при шаге {eff.roundQty || 0} → {roundUp(133, eff.roundQty)} м.</div>
+          <label className="chk" style={{ marginTop: 10 }}>
+            <input type="checkbox" checked={!!local.hideDetails} onChange={(e) => setEst({ hideDetails: e.target.checked })} />
+            Укрупнённые работы: «Прокладка кабеля (всего: трассы + опуски)» и «Штробление и заделка (всего)» вместо построчной детализации
+          </label>
+          <div className="muted" style={{ marginTop: 8 }}>Пример округления: 133 м при шаге {eff.roundQty || 0} → {roundUp(133, eff.roundQty)} м.</div>
           {hiddenLocal.length > 0 && (
             <div style={{ marginTop: 10 }}>
               <div className="tool-caption">Скрытые строки заказа</div>
@@ -284,7 +299,7 @@ export default function EstimateWindow({ onBack }: { onBack: () => void }) {
           <div className="row no-print" style={{ marginBottom: 8 }}>
             <button className="btn mini" onClick={() => setPickOpen(true)}>Выбрать из сметы по умолчанию</button>
             <button className="btn mini" onClick={() => addCustom('mat')}>+ строка заказа</button>
-            <span className="muted">Цены с чипом «по умолчанию» приходят из общей сметы; правка создаёт цену заказа.</span>
+            <span className="muted">Количество и цена тянутся из проекта; правка создаёт переопределение заказа, ↺ / × возвращают проектные значения.</span>
           </div>
           <div style={{ overflowX: 'auto' }}>
             <table className="table">
@@ -350,7 +365,7 @@ export default function EstimateWindow({ onBack }: { onBack: () => void }) {
         </div>
       </div>
 
-      <PositionsPicker open={pickOpen} onClose={() => setPickOpen(false)} onAdd={addRows} existing={lines.map((l) => l.name)} />
+      <PositionsPicker open={pickOpen} onClose={() => setPickOpen(false)} picked={picked} onPick={setPicked} existing={lines.map((l) => l.name)} />
       <PriceSync open={syncOpen} onClose={() => setSyncOpen(false)} lines={lines}
         onLocal={(prices, customs) => setEst({ prices: { ...(local.prices ?? {}), ...prices }, custom: [...(local.custom ?? []), ...customs] })} />
       <RecipientsDialog open={tgOpen} onClose={() => setTgOpen(false)} token={tg.cfg.token} chatId={tg.cfg.chatId}

@@ -3,7 +3,7 @@ import type { Estimate, Link, PlanData, RouteSegment } from '../model/types';
 import { BREAKER_OPTIONS, circuitInfo } from '../model/constants';
 import { calcAll, chaseTotals, pointDrops } from '../calc/electric';
 import { deviceRating, displayName, panelSig, syncPanel, visibleDevices } from '../calc/panel';
-import { buildEstimate, countAll } from '../calc/prices';
+import { buildEstimate, composeEstimate, countAll } from '../calc/prices';
 import { computeCableDraw } from '../geometry/cables';
 import { resolveEstimate, useEstimateConfig } from '../state/estimateStore';
 import { money } from '../state/telegram';
@@ -48,8 +48,9 @@ export default function Calc({ data, onBack }: { data: PlanData; onBack: () => v
   const cableTotal = cableBySec.reduce((s, [, v]) => s + v, 0);
   const local: Estimate = data.estimate ?? {};
   const eff = useMemo(() => resolveEstimate(local, cfg), [local, cfg]);
-  const est = useMemo(() => buildEstimate(data, calcs, eff), [data, calcs, eff]);
-  const totals = est.totals;
+  const fullEst = useMemo(() => buildEstimate(data, calcs, eff), [data, calcs, eff]);
+  const comp = useMemo(() => composeEstimate(data, calcs, eff), [data, calcs, eff]);
+  const totals = comp.totals;
   const segs = data.routing?.segments ?? [];
   const bundles = computeCableDraw(segs, 60).bundles;
   const boxes = data.points.filter((x) => x.kind === 'junction');
@@ -98,8 +99,8 @@ export default function Calc({ data, onBack }: { data: PlanData; onBack: () => v
   const totalPlan = calcs.reduce((s, c) => s + c.planMeters, 0);
   const totalDrop = calcs.reduce((s, c) => s + c.dropMeters, 0);
   const totalComm = calcs.reduce((s, c) => s + c.commutationMeters, 0);
-  const matLines = useMemo(() => est.lines.filter((l) => l.section === 'mat' && !l.custom), [est.lines]);
-  const workLines = useMemo(() => est.lines.filter((l) => l.section === 'work' && !l.custom), [est.lines]);
+  const matLines = useMemo(() => fullEst.lines.filter((l) => l.section === 'mat' && !l.custom), [fullEst.lines]);
+  const workLines = useMemo(() => fullEst.lines.filter((l) => l.section === 'work' && !l.custom), [fullEst.lines]);
 
   const exportPanel = () => saveFile('panel.csv', csv([
     ['Обозначение', 'Устройство', 'Кабель', 'Номинал', 'УЗО', 'Модули'],
@@ -143,9 +144,9 @@ export default function Calc({ data, onBack }: { data: PlanData; onBack: () => v
           <div style={statBox}><b style={statNum}>{cableTotal}</b><span className="muted small">м кабеля всего</span></div>
           <div style={statBox}><b style={statNum}>{(chase.chaseMm / 1000).toFixed(1)}</b><span className="muted small">м штроб (все точки)</span></div>
           <div style={statBox}><b style={statNum}>{cnt.welds}</b><span className="muted small">сварок = колпачков</span></div>
-          <div style={statBox}><b style={statNum}>{money(totals.mat)}</b><span className="muted small">₽ материалы</span></div>
-          <div style={statBox}><b style={statNum}>{money(totals.work)}</b><span className="muted small">₽ работы</span></div>
-          <div style={statBox}><b style={statNum}>{money(totals.total)}</b><span className="muted small">₽ итого</span></div>
+          <div style={statBox}><b style={statNum}>{money(totals.mat)}</b><span className="muted small">₽ материалы сметы</span></div>
+          <div style={statBox}><b style={statNum}>{money(totals.work)}</b><span className="muted small">₽ работы сметы</span></div>
+          <div style={statBox}><b style={statNum}>{money(totals.total)}</b><span className="muted small">₽ итого сметы</span></div>
         </div>
 
         <div className="card no-print">
@@ -158,8 +159,8 @@ export default function Calc({ data, onBack }: { data: PlanData; onBack: () => v
             </div>
           </div>
           <div className="muted small" style={{ marginTop: 8 }}>
-            Формирование и правка сметы (позиции, количества, цены, коэффициенты, отправка) выполняются в отдельном окне «Смета заказа».
-            Здесь остаются расчёты по чертежу; все таблицы ниже открыты полностью.
+            Смета заказа собирается вручную в отдельном окне: добавленные строки тянут количество и цену из расчёта проекта.
+            Итоги выше отражают текущий состав сметы ({comp.lines.length} строк). Здесь остаются расчёты по чертежу; все таблицы ниже открыты полностью.
           </div>
         </div>
 
