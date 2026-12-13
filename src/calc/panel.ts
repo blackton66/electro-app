@@ -18,6 +18,19 @@ export const PANEL_KIND_INFO: { kind: PanelDeviceKind; label: string; modules: n
 ];
 export const panelKindInfo = (k: PanelDeviceKind) => PANEL_KIND_INFO.find((x) => x.kind === k) ?? PANEL_KIND_INFO[1];
 
+/* Сколько модулей занимает прибор при данных полюсах — модульность всегда следует за типом. */
+export const expectedModules = (kind: PanelDeviceKind, poles: number): number => {
+  const p = Math.max(1, Math.round(poles || 1));
+  if (kind === 'main' || kind === 'breaker') return p;
+  if (kind === 'rcd') return Math.max(2, p);
+  if (kind === 'diff') return Math.max(1, p);
+  if (kind === 'spd') return Math.max(1, p);
+  if (kind === 'relay') return 2;
+  if (kind === 'meter') return 4;
+  if (kind === 'terminal') return 2;
+  return 1;
+};
+
 export const PANEL_ICONS: { id: string; label: string }[] = [
   { id: 'auto', label: 'Авто (по имени)' },
   { id: 'power', label: 'Ввод / питание' },
