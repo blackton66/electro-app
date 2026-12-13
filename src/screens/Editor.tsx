@@ -10,6 +10,8 @@ import { calcAll } from '../calc/electric';
 import { useAppStore } from '../state/store';
 import PlanSvg, { type LabelFilter } from '../ui/PlanSvg';
 import PrintSheet from '../ui/PrintSheet';
+import Elevations from '../ui/Elevations';
+import Iso3d from '../ui/Iso3d';
 import NumInput from '../ui/NumInput';
 import Calc from './Calc';
 import PanelBoard from './PanelBoard';
@@ -42,7 +44,7 @@ function Sec({ title, open, onToggle, count, children }: { title: string; open: 
 const HELP: { t: string; rows: [string, string][] }[] = [
   { t: 'Инструменты', rows: [['Выбор', 'клик — выделить; тянуть (>5 px) — переместить'], ['Стена', 'клик — начало, клик/Enter — конец; стрелки — нудж; HUD — точная длина и угол'], ['Дверь / Окно', 'клик по стене: дверь 900 (трасса проходит), окно 1400'], ['Зона', 'клик внутри контура — зона из стен; протяжка — ручная зона'], ['Светильник', 'липнет к центру комнаты'], ['Коробка', 'липнет к углу (200 мм от двух стен) или над розеткой/выключателем']] },
   { t: 'Размеры стен', rows: [['Просвет (внутр.)', 'длина по осям минус половины толщин стен на концах = внутренний размер помещения'], ['Длина по осям', 'геометрическая длина оси стены'], ['Угол', '0° → вправо, 90° → вниз; правка поворачивает конец вокруг начала']] },
-  { t: 'Привязки точек', rows: [['Размеры точек', 'зелёные размерные линии: от начала стены до точки (мм) или X/Y для свободных точек'], ['Отключение', 'галка «Размеры/привязки точек» в разделе «Вид и кабели»'], ['Печать', 'на листах плана размеры точек печатаются (галка «размеры точек» в окне печати) + таблица привязок']] },
+  { t: 'Привязки точек', rows: [['Размеры точек', 'зелёные размерные цепи за гранью стены: см от внутреннего края стены; светильники — проекции на две ближайшие стены'], ['Отключение', 'галка «Размеры/привязки точек» в разделе «Вид и кабели»'], ['Печать', 'на листах плана размеры точек печатаются (галка «размеры точек» в окне печати) + таблица привязок'], ['Развертки', 'кнопка «Развертки»: общий лист всех граней стен и постенно; высоты в см от чистового пола']] },
   { t: 'Видимость', rows: [['Глаз у линии', 'скрыть трассу линии; точки скрываются вместе с ней, если включена опция'], ['Изолировать', 'оставить только выделенную линию'], ['Типы точек', 'отдельные переключатели: розетки, выключатели, свет, бра, щиты, коробки, слаботочка'], ['Показать всё', 'сброс всех скрытий']] },
   { t: 'Клавиши', rows: [['Esc', 'сброс инструмента / отмена трассы'], ['Enter', 'завершить стену / сохранить трассу'], ['Стрелки', 'нудж конца стены 10 мм (Shift 100)'], ['Ctrl+Z', 'отменить'], ['Ctrl+S', 'сохранить'], ['Delete', 'удалить выделенное'], ['Пробел / СКМ', 'панорама'], ['Колесо', 'масштаб']] },
 ];
@@ -74,6 +76,8 @@ export default function Editor() {
   const [mono, setMono] = useState(false);
   const [helpOpen, setHelpOpen] = useState(false);
   const [printOpen, setPrintOpen] = useState(false);
+  const [elevOpen, setElevOpen] = useState(false);
+  const [isoOpen, setIsoOpen] = useState(false);
   const [hiddenCircuits, setHiddenCircuits] = useState<string[]>([]);
   const [hiddenKinds, setHiddenKinds] = useState<PointKind[]>([]);
   const [hidePointsWithCircuit, setHidePointsWithCircuit] = useState(true);
@@ -117,6 +121,20 @@ export default function Editor() {
   const patchCircuit = (id: string, patch: Partial<Circuit>) => updateCurrent((p) => ({ ...p, data: { ...p.data, circuits: p.data.circuits.map((c) => (c.id === id ? { ...c, ...patch } : c)) } }));
   const patchLink = (id: string, patch: Partial<Link>) => updateCurrent((p) => ({ ...p, data: { ...p.data, links: p.data.links.map((l) => (l.id === id ? { ...l, ...patch } : l)) } }));
   const patchSettings = (patch: Partial<ProjectSettings>) => updateCurrent((p) => ({ ...p, data: { ...p.data, settings: { ...p.data.settings, ...patch } } }));
+
+  /* Общий потолок применяется ко всем комнатам без индивидуальной высоты;
+     светильники и коробки следуют потолку своей комнаты. */
+  const applyGlobalCeiling = (v: number) => updateCurrent((p) => {
+    const rooms = p.data.rooms.map((r) => (r.heightManual ? r : { ...r, heightMm: v }));
+    const ceilOf = (rid: string) => rooms.find((r) => r.id === rid)?.heightMm ?? v;
+    const points = p.data.points.map((pt) => (pt.kind === 'light' || pt.kind === 'junction' ? { ...pt, heightMm: ceilOf(pt.roomId) } : pt));
+    return { ...p, data: { ...p.data, settings: { ...p.data.settings, ceilingMm: v }, rooms, points } };
+  });
+  const setRoomHeight = (id: string, v: number, manual: boolean) => updateCurrent((p) => {
+    const rooms = p.data.rooms.map((r) => (r.id === id ? { ...r, heightMm: v, heightManual: manual } : r));
+    const points = p.data.points.map((pt) => (pt.roomId === id && (pt.kind === 'light' || pt.kind === 'junction') ? { ...pt, heightMm: v } : pt));
+    return { ...p, data: { ...p.data, rooms, points } };
+  });
 
   const snapBox = (x: number, y: number) => {
     const d = current?.data;
@@ -337,6 +355,8 @@ export default function Editor() {
         <button className="btn" onClick={makeRooms}>Комнаты из стен</button>
         <button className="btn primary" onClick={recalc}>Рассчитать трассы</button>
         <button className="btn" onClick={() => setPrintOpen(true)}>Печать плана</button>
+        <button className="btn" onClick={() => setElevOpen(true)}>Развертки</button>
+        <button className="btn" onClick={() => setIsoOpen(true)}>3D-вид</button>
         <button className="btn" onClick={() => setView('panel')}>Щит</button>
         <button className="btn" onClick={() => setView('calc')}>Расчёты и смета{warnCount ? ' (' + warnCount + ')' : ''}</button>
         <button className="btn" onClick={() => void saveCurrent()}>Сохранить</button>
@@ -437,7 +457,7 @@ export default function Editor() {
           <Sec title="Вид и кабели" open={openSec.view} onToggle={() => tog('view')} count={hiddenTotal ? 'скрыто ' + hiddenTotal : undefined}>
             <label className="check"><input type="checkbox" checked={showRouting} onChange={(e) => setShowRouting(e.target.checked)} />Показывать трассы</label>
             <label className="check"><input type="checkbox" checked={hidePointsWithCircuit} onChange={(e) => setHidePointsWithCircuit(e.target.checked)} />Скрывать точки скрытых линий</label>
-            <label className="check"><input type="checkbox" checked={showPointDims} onChange={(e) => setShowPointDims(e.target.checked)} />Размеры/привязки точек (мм от начала стены, X/Y)</label>
+            <label className="check"><input type="checkbox" checked={showPointDims} onChange={(e) => setShowPointDims(e.target.checked)} />Размеры/привязки точек (см от края стены)</label>
             <div className="tool-caption" style={{ marginTop: 6 }}>Видимость типов точек</div>
             {POINT_KINDS.map((k) => (
               <label key={k.kind} className="check">
@@ -464,11 +484,12 @@ export default function Editor() {
             <label>Разнос кабелей, мм: {bundleGap}<input type="range" min={0} max={200} step={0.5} value={bundleGap} onChange={(e) => setBundleGap(Number(e.target.value))} /></label>
             <label>Толщина линии, px: {lineWidth}<input type="range" min={0.5} max={6} step={0.5} value={lineWidth} onChange={(e) => setLineWidth(Number(e.target.value))} /></label>
             <button className="btn mini" onClick={() => { setBundleGap(DEFAULT_BUNDLE_GAP); setLineWidth(DEFAULT_LINE_WIDTH); }}>Штатный вид: {DEFAULT_BUNDLE_GAP} мм / {DEFAULT_LINE_WIDTH} px</button>
-            <div className="muted small">Коробки: ромб с точкой — розетки (КР-Р), с крестом — освещение (КР-О), с чертой — слаботочка (КР-С). Размеры точек: зелёная линия с засечками = мм от начала стены; для свободных точек — X/Y от начала координат.</div>
+            <div className="muted small">Коробки: ромб с точкой — розетки (КР-Р), с крестом — освещение (КР-О), с чертой — слаботочка (КР-С). Размеры точек: зелёные цепи за гранью стены = см от внутреннего края; светильники проецируются на две ближайшие стены.</div>
           </Sec>
 
           <Sec title="Параметры объекта" open={openSec.obj} onToggle={() => tog('obj')}>
-            <label>Потолок, мм<NumInput value={current.data.settings.ceilingMm} min={2000} integer onCommit={(v) => patchSettings({ ceilingMm: v })} /></label>
+            <label>Потолок, мм<NumInput value={current.data.settings.ceilingMm} min={2000} integer onCommit={(v) => applyGlobalCeiling(v)} /></label>
+            <div className="muted small">Применяется ко всем комнатам без индивидуальной высоты; светильники и коробки следуют потолку своей комнаты.</div>
             <label>Напряжение, В<NumInput value={current.data.settings.voltage} min={100} integer onCommit={(v) => patchSettings({ voltage: v })} /></label>
             <label>Мин. площадь зоны, м²<NumInput value={current.data.settings.minRoomAreaM2} min={0.3} max={20} step={0.1} onCommit={(v) => patchSettings({ minRoomAreaM2: v })} /></label>
           </Sec>
@@ -528,6 +549,8 @@ export default function Editor() {
                 </label>
                 <label>Ширина проёма, мм<NumInput value={selOpening.width} min={300} integer onCommit={(v) => patchOpening(selOpening.id, { width: v })} /></label>
                 <label>Позиция вдоль стены, мм<NumInput value={selOpening.along} min={0} integer onCommit={(v) => patchOpening(selOpening.id, { along: v })} /></label>
+                <label>Низ проёма (порог), мм<NumInput value={selOpening.sillMm ?? (selOpening.kind === 'door' ? 0 : 900)} min={0} integer onCommit={(v) => patchOpening(selOpening.id, { sillMm: v })} /></label>
+                <label>Верх проёма, мм<NumInput value={selOpening.headMm ?? (selOpening.kind === 'door' ? 2000 : 2100)} min={0} integer onCommit={(v) => patchOpening(selOpening.id, { headMm: v })} /></label>
                 <button className="btn danger" onClick={removeSel}>Удалить проём</button>
               </div>
             )}
@@ -560,7 +583,9 @@ export default function Editor() {
                   </select>
                 </label>
                 <button className="btn" onClick={() => fitRoomToWalls(selRoom.id)}>Подогнать зону к стенам</button>
-                <label>Высота потолка, мм<NumInput value={selRoom.heightMm} min={2000} integer onCommit={(v) => patchRoom(selRoom.id, { heightMm: v })} /></label>
+                <label>Высота потолка, мм<NumInput value={selRoom.heightMm} min={2000} integer onCommit={(v) => setRoomHeight(selRoom.id, v, true)} /></label>
+                <div className="muted small">{selRoom.heightManual ? 'Индивидуальная высота комнаты.' : 'Высота следует общему потолку объекта (' + current.data.settings.ceilingMm + ' мм).'}</div>
+                {selRoom.heightManual && <button className="btn" onClick={() => setRoomHeight(selRoom.id, current.data.settings.ceilingMm, false)}>Вернуть общий потолок</button>}
                 <div className="muted">Площадь (внутр.): {roomAreaM2(selRoom).toFixed(2)} м²</div>
                 {selRoomBB && <div className="muted small">Внутренние размеры: {(selRoomBB.w / 1000).toFixed(2)} × {(selRoomBB.h / 1000).toFixed(2)} м</div>}
                 <button className="btn danger" onClick={removeSel}>Удалить зону</button>
@@ -786,6 +811,8 @@ export default function Editor() {
         </div>
       )}
       {printOpen && <PrintSheet data={current.data} project={current.name} address={current.address} onClose={() => setPrintOpen(false)} />}
+      {elevOpen && <Elevations data={current.data} project={current.name} onClose={() => setElevOpen(false)} />}
+      {isoOpen && <Iso3d data={current.data} onClose={() => setIsoOpen(false)} />}
     </div>
   );
 }

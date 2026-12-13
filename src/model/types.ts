@@ -8,8 +8,8 @@ export type RouteMode = 'boxes' | 'direct' | 'manual';
 export interface Pt { x: number; y: number; }
 export interface Rect { x: number; y: number; w: number; h: number; }
 export interface Wall { id: string; name: string; x1: number; y1: number; x2: number; y2: number; thickness: number; type: WallType; }
-export interface Opening { id: string; kind: OpeningKind; wallId: string; along: number; width: number; }
-export interface Room { id: string; name: string; kind: RoomKind; x: number; y: number; w: number; h: number; heightMm: number; areaMm2?: number; manual?: boolean; rects?: Rect[]; }
+export interface Opening { id: string; kind: OpeningKind; wallId: string; along: number; width: number; sillMm?: number; headMm?: number; }
+export interface Room { id: string; name: string; kind: RoomKind; x: number; y: number; w: number; h: number; heightMm: number; heightManual?: boolean; areaMm2?: number; manual?: boolean; rects?: Rect[]; }
 export interface ElecPoint {
   id: string; kind: PointKind; name: string; x: number; y: number;
   powerW: number; heightMm: number; circuitId: string; roomId: string;

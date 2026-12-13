@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import type { ElecPoint, OpeningKind, PlanData, PointKind, Pt, Rect, Tool, Wall } from '../model/types';
+import type { OpeningKind, PlanData, PointKind, Pt, Rect, Tool, Wall } from '../model/types';
 import { BUILD, circuitColor, kindInfo, roomColor, routeModeInfo } from '../model/constants';
 import { blockKinds, roomAreaM2 } from '../model/helpers';
 import { bindToWalls, innerSpan, pointOnWallW, projectOnWall, wallAngle, wallLen } from '../geometry/walls';

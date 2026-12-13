@@ -7,9 +7,11 @@ import { deviceRating, displayName, panelSig, syncPanel, visibleDevices } from '
 import { buildEstimate, countAll, ESTIMATE_TEMPLATES, roundUp, type Src } from '../calc/prices';
 import { computeCableDraw } from '../geometry/cables';
 import { resolveEstimate, useEstimateConfig } from '../state/estimateStore';
-import { estimateHtml, money, tgChats, tgMessage, tgSendFile, tgSendText, useTelegram, type EstimateLine } from '../state/telegram';
+import { estimateHtml, money, tgChats, tgMessage, useTelegram, type EstimateLine } from '../state/telegram';
 import { useAppStore } from '../state/store';
 import EstimateSettings from './EstimateSettings';
+import PriceSync from '../ui/PriceSync';
+import { RecipientsDialog, SendComposer } from '../ui/TelegramDialogs';
 
 const saveFile = (name: string, text: string, mime: string) => {
   const a = document.createElement('a');
@@ -44,6 +46,10 @@ export default function Calc({ data, onBack }: { data: PlanData; onBack: () => v
   const [globalOpen, setGlobalOpen] = useState(false);
   const [tpl, setTpl] = useState(ESTIMATE_TEMPLATES[0].id);
   const [manualChat, setManualChat] = useState('');
+  const [tgOpen, setTgOpen] = useState(false);
+  const [sendOpen, setSendOpen] = useState(false);
+  const [sendWithFile, setSendWithFile] = useState(true);
+  const [syncOpen, setSyncOpen] = useState(false);
 
   const calcs = useMemo(() => calcAll(data), [data]);
   const cnt = useMemo(() => countAll(data, calcs), [data, calcs]);
@@ -190,20 +196,6 @@ export default function Calc({ data, onBack }: { data: PlanData; onBack: () => v
     ['ИТОГО', cableTotal],
   ]), 'text/csv;charset=utf-8');
 
-  const doTg = async (withFile: boolean) => {
-    if (!tg.cfg.token.trim()) { alert('Укажите токен бота'); return; }
-    if (!tg.cfg.chatId.trim()) { alert('Выберите получателя или укажите chat_id'); return; }
-    tg.setBusy('Отправка…');
-    try {
-      await tgSendText(tg.cfg, tgMessage(project, address, tgLines, totals));
-      if (withFile) await tgSendFile(tg.cfg, `Смета — ${project}.html`, html, `Полная смета: ${project}`);
-      tg.setBusy('Отправлено ✓');
-    } catch (e) {
-      tg.setBusy('');
-      alert('Telegram: ' + (e instanceof Error ? e.message : String(e)));
-    }
-    setTimeout(() => tg.setBusy(''), 2500);
-  };
   const findChats = async () => {
     tg.setBusy('Поиск чатов…');
     try {
@@ -220,6 +212,7 @@ export default function Calc({ data, onBack }: { data: PlanData; onBack: () => v
     tg.setBusy('Скопировано ✓');
     setTimeout(() => tg.setBusy(''), 2000);
   };
+  const openSend = (withFile: boolean) => { setSendWithFile(withFile); setSendOpen(true); };
 
   if (globalOpen) return <EstimateSettings onBack={() => setGlobalOpen(false)} />;
 
@@ -289,6 +282,8 @@ export default function Calc({ data, onBack }: { data: PlanData; onBack: () => v
         <div className="title">Расчёты, щит и смета</div>
         <div className="spacer" />
         <button className="btn" onClick={() => setGlobalOpen(true)}>Общие настройки сметы</button>
+        <button className="btn" onClick={() => setSyncOpen(true)}>Цены с сайта</button>
+        <button className="btn" onClick={() => setTgOpen(true)}>Получатели и токен</button>
         <button className="btn" onClick={exportPanel}>CSV: щит</button>
         <button className="btn" onClick={exportCable}>CSV: кабель</button>
         <button className="btn" onClick={exportDrops}>CSV: опуски</button>
@@ -380,6 +375,7 @@ export default function Calc({ data, onBack }: { data: PlanData; onBack: () => v
           <div className="row-between">
             <h2>Коэффициенты этого заказа</h2>
             <div className="actions">
+              <button className="btn" onClick={() => setSyncOpen(true)}>Цены с сайта</button>
               <button className="btn" onClick={() => setGlobalOpen(true)}>Изменить общие</button>
               <button className="btn danger" onClick={resetLocalAll} disabled={localOverrideCount === 0}>Сбросить правки заказа</button>
             </div>
@@ -424,17 +420,26 @@ export default function Calc({ data, onBack }: { data: PlanData; onBack: () => v
         </div>
 
         <div className="card no-print">
-          <h2>Отправка сметы</h2>
+          <div className="row-between">
+            <h2>Отправка сметы</h2>
+            <div className="actions">
+              <button className="btn" onClick={() => setTgOpen(true)}>Получатели и токен</button>
+              <button className="btn primary" onClick={() => openSend(true)}>Что отправится заказчику</button>
+            </div>
+          </div>
+          <div className="muted small" style={{ marginBottom: 10 }}>
+            Перед отправкой открывается окно с составом сообщения и живым предпросмотром: адрес, итоги, списки материалов и работ, число позиций, приветствие, подпись и вложение.
+          </div>
           <div className="form-row" style={{ alignItems: 'flex-end' }}>
-            <label style={{ flex: '1 1 260px' }}>Получатель
+            <label style={{ flex: '1 1 260px' }}>Получатель по умолчанию
               <select value={tg.cfg.chatId} onChange={(e) => tg.setCfg({ chatId: e.target.value })}>
                 <option value="">— выберите —</option>
                 {tg.recipients.map((r) => <option key={r.id} value={r.chatId}>{r.title} · {r.chatId}</option>)}
               </select>
             </label>
             <button className="btn" onClick={() => void findChats()}>Найти чаты</button>
-            <button className="btn primary" onClick={() => void doTg(true)}>Отправить в Telegram</button>
-            <button className="btn" onClick={() => void doTg(false)}>Только сообщение</button>
+            <button className="btn primary" onClick={() => openSend(true)}>Отправить в Telegram</button>
+            <button className="btn" onClick={() => openSend(false)}>Только сообщение</button>
             <button className="btn" onClick={copyText}>Копировать текст</button>
             {tg.busy && <span className="muted small">{tg.busy}</span>}
           </div>
@@ -465,7 +470,7 @@ export default function Calc({ data, onBack }: { data: PlanData; onBack: () => v
               <input value={manualChat} onChange={(e) => setManualChat(e.target.value)} placeholder="123456789" />
             </label>
             <button className="btn" onClick={() => { if (manualChat.trim()) { tg.addRecipient(manualChat.trim(), manualChat.trim()); setManualChat(''); } }}>Добавить</button>
-            <button className="btn" onClick={() => setGlobalOpen(true)}>Все получатели и токен</button>
+            <button className="btn" onClick={() => setTgOpen(true)}>Все получатели и токен</button>
           </div>
         </div>
 
@@ -506,7 +511,10 @@ export default function Calc({ data, onBack }: { data: PlanData; onBack: () => v
         <div className="card">
           <div className="row-between">
             <h2>Смета: материалы</h2>
-            <div className="actions no-print"><button className="btn" onClick={() => addCustom('mat')}>+ строка заказа</button></div>
+            <div className="actions no-print">
+              <button className="btn" onClick={() => setSyncOpen(true)}>Цены с сайта</button>
+              <button className="btn" onClick={() => addCustom('mat')}>+ строка заказа</button>
+            </div>
           </div>
           <div className="muted small" style={{ marginBottom: 8 }}>Название, количество и цена редактируются для этого заказа; привязка расчёта сохраняется. ↺ / × возвращают общее значение.</div>
           <div style={{ overflowX: 'auto' }}>
@@ -640,6 +648,44 @@ export default function Calc({ data, onBack }: { data: PlanData; onBack: () => v
           </table>
         </div>
       </div>
+
+      <PriceSync
+        open={syncOpen}
+        onClose={() => setSyncOpen(false)}
+        lines={lines}
+        onLocal={(prices, customs) => setEst({
+          prices: { ...(local.prices ?? {}), ...prices },
+          custom: [...(local.custom ?? []), ...customs],
+        })}
+      />
+      <RecipientsDialog
+        open={tgOpen}
+        onClose={() => setTgOpen(false)}
+        token={tg.cfg.token}
+        chatId={tg.cfg.chatId}
+        recipients={tg.recipients}
+        found={tg.found}
+        busy={tg.busy}
+        onToken={(v) => tg.setCfg({ token: v })}
+        onChatId={(v) => tg.setCfg({ chatId: v })}
+        onAdd={(id, title) => tg.addRecipient(id, title)}
+        onRemove={(id) => tg.removeRecipient(id)}
+        onFound={(v) => tg.setFound(v)}
+        onBusy={(v) => tg.setBusy(v)}
+      />
+      <SendComposer
+        open={sendOpen}
+        onClose={() => setSendOpen(false)}
+        project={project}
+        address={address}
+        lines={tgLines}
+        totals={totals}
+        html={html}
+        cfg={tg.cfg}
+        recipients={tg.recipients}
+        initialWithFile={sendWithFile}
+        onBusy={(v) => tg.setBusy(v)}
+      />
     </div>
   );
 }
