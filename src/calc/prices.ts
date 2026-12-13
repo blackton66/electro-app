@@ -38,7 +38,9 @@ export function countAll(data: PlanData, calcs: CircuitCalc[]): Counters {
 export const WORK_CATALOG: { code: string; name: string; unit: string; price: number }[] = [
   { code: 'W-CAB-CEIL', name: 'Прокладка кабеля по потолку/стенам', unit: 'м', price: 45 },
   { code: 'W-CAB-DROP', name: 'Опуск кабеля к точкам (гофра/крепёж)', unit: 'м', price: 60 },
+  { code: 'W-CAB-TOTAL', name: 'Прокладка кабеля (всего: трассы + опуски)', unit: 'м', price: 50 },
   { code: 'W-SHTROB', name: 'Штробление и заделка под опуски', unit: 'м', price: 350 },
+  { code: 'W-SHTROB-TOTAL', name: 'Штробление и заделка (всего)', unit: 'м', price: 350 },
   { code: 'W-BOX-MNT', name: 'Монтаж распаячной коробки', unit: 'шт', price: 250 },
   { code: 'W-WELD', name: 'Сварка стыков жил в коробках и блоках', unit: 'шт', price: 35 },
   { code: 'W-POD', name: 'Установка подрозетника (лунка)', unit: 'шт', price: 120 },
@@ -52,14 +54,19 @@ export const WORK_CATALOG: { code: string; name: string; unit: string; price: nu
 ];
 export const DEFAULT_WORK_PRICES: Record<string, number> = Object.fromEntries(WORK_CATALOG.map((w) => [w.code, w.price]));
 
-export function buildWorks(data: PlanData, calcs: CircuitCalc[]): WorkRow[] {
+const AGGREGATED = ['W-CAB-TOTAL', 'W-SHTROB-TOTAL', 'W-BOX-MNT', 'W-WELD', 'W-POD', 'W-SOCK', 'W-SW', 'W-WEAK', 'W-LIGHT', 'W-BRA', 'W-PANEL', 'W-LINE'];
+const DETAILED = ['W-CAB-CEIL', 'W-CAB-DROP', 'W-SHTROB', 'W-BOX-MNT', 'W-WELD', 'W-POD', 'W-SOCK', 'W-SW', 'W-WEAK', 'W-LIGHT', 'W-BRA', 'W-PANEL', 'W-LINE'];
+
+export function buildWorks(data: PlanData, calcs: CircuitCalc[], hideDetails: boolean): WorkRow[] {
   const c = countAll(data, calcs);
   const q: Record<string, number> = {
     'W-CAB-CEIL': c.planM, 'W-CAB-DROP': c.dropM, 'W-SHTROB': c.chaseM, 'W-BOX-MNT': c.boxes, 'W-WELD': c.welds,
     'W-POD': c.holes, 'W-SOCK': c.sock, 'W-SW': c.swm, 'W-WEAK': c.weak,
     'W-LIGHT': c.lights, 'W-BRA': c.bras, 'W-PANEL': 1, 'W-LINE': c.lines,
+    'W-CAB-TOTAL': c.planM + c.dropM, 'W-SHTROB-TOTAL': c.chaseM,
   };
-  return WORK_CATALOG.map((w) => ({ code: w.code, name: w.name, unit: w.unit, qty: q[w.code] ?? 0 }));
+  const codes = hideDetails ? AGGREGATED : DETAILED;
+  return WORK_CATALOG.filter((w) => codes.includes(w.code)).map((w) => ({ code: w.code, name: w.name, unit: w.unit, qty: q[w.code] ?? 0 }));
 }
 
 const RCDS = [16, 25, 40, 63, 80];
@@ -106,6 +113,7 @@ export interface Effective {
   hidden: string[]; globalCustom: EstimateRow[]; localCustom: EstimateRow[];
   renames: Record<string, string>;
   markupPercent: number; laborK: number; vatPercent: number; roundQty: number;
+  hideDetails: boolean;
   priceSrc: Record<string, Src>; workPriceSrc: Record<string, Src>;
   buySrc: Record<string, Src>; workBuySrc: Record<string, Src>;
   coefSrc: { markup: Src; labor: Src; vat: Src; round: Src };
@@ -131,7 +139,7 @@ export function buildEstimate(data: PlanData, calcs: CircuitCalc[], eff: Effecti
       priceSrc: eff.priceSrc[m.name] ?? 'default', qtySrc: ov === undefined ? 'calc' : (eff.buySrc[m.name] ?? 'global'), custom: false, globalRow: false, renamed: !!eff.renames[key],
     });
   }
-  for (const w of buildWorks(data, calcs)) {
+  for (const w of buildWorks(data, calcs, eff.hideDetails ?? false)) {
     const key = 'w:' + w.code;
     if (eff.hidden.includes(key)) continue;
     const ov = eff.workBuy[w.code];

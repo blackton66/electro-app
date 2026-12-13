@@ -15,16 +15,41 @@ export interface EstimateConfig {
   laborK: number;
   vatPercent: number;
   roundQty: number;
+  groups: Record<string, string>;
+  groupOrder: string[];
+  posOrder: string[];
+  source: string;
+  updatedAt: number;
 }
+
 export const DEFAULT_ESTIMATE_CONFIG: EstimateConfig = {
   prices: {}, workPrices: {}, buy: {}, workBuy: {}, hidden: [], custom: [], extraMaterials: [], renames: {},
   markupPercent: 0, laborK: 1, vatPercent: 0, roundQty: 0,
+  groups: {}, groupOrder: [], posOrder: [], source: '', updatedAt: 0,
 };
+
 const KEY = 'electrocalc.estimate.global.v1';
+
 function load(): EstimateConfig {
   try {
     const raw = JSON.parse(localStorage.getItem(KEY) || '{}') as Partial<EstimateConfig>;
-    return { ...DEFAULT_ESTIMATE_CONFIG, ...raw, prices: { ...(raw.prices ?? {}) }, workPrices: { ...(raw.workPrices ?? {}) }, buy: { ...(raw.buy ?? {}) }, workBuy: { ...(raw.workBuy ?? {}) }, hidden: [...(raw.hidden ?? [])], custom: [...(raw.custom ?? [])], extraMaterials: [...(raw.extraMaterials ?? [])], renames: { ...(raw.renames ?? {}) } };
+    return {
+      ...DEFAULT_ESTIMATE_CONFIG,
+      ...raw,
+      prices: { ...(raw.prices ?? {}) },
+      workPrices: { ...(raw.workPrices ?? {}) },
+      buy: { ...(raw.buy ?? {}) },
+      workBuy: { ...(raw.workBuy ?? {}) },
+      hidden: [...(raw.hidden ?? [])],
+      custom: [...(raw.custom ?? [])],
+      extraMaterials: [...(raw.extraMaterials ?? [])],
+      renames: { ...(raw.renames ?? {}) },
+      groups: { ...(raw.groups ?? {}) },
+      groupOrder: [...(raw.groupOrder ?? [])],
+      posOrder: [...(raw.posOrder ?? [])],
+      source: typeof raw.source === 'string' ? raw.source : '',
+      updatedAt: Number(raw.updatedAt) || 0,
+    };
   } catch { return { ...DEFAULT_ESTIMATE_CONFIG }; }
 }
 const persist = (c: EstimateConfig) => { try { localStorage.setItem(KEY, JSON.stringify(c)); } catch { /* quota */ } };
@@ -41,13 +66,19 @@ interface CfgState {
   patchCustom: (id: string, p: Partial<EstimateRow>) => void;
   removeCustom: (id: string) => void;
   toggleHidden: (key: string) => void;
+  setGroup: (key: string, group: string) => void;
+  setGroups: (map: Record<string, string>) => void;
+  renameGroup: (oldName: string, newName: string) => void;
+  deleteGroup: (name: string) => void;
+  setPosOrder: (keys: string[]) => void;
   replace: (c: EstimateConfig) => void;
   resetAll: () => void;
   resetCoefs: () => void;
 }
+
 export const useEstimateConfig = create<CfgState>((set, get) => ({
   cfg: load(),
-  patch: (p) => { const c = { ...get().cfg, ...p }; persist(c); set({ cfg: c }); },
+  patch: (p) => { const c = { ...get().cfg, ...p, updatedAt: Date.now() }; persist(c); set({ cfg: c }); },
   setPrice: (name, v) => {
     const prices = { ...get().cfg.prices };
     if (v === null) delete prices[name]; else prices[name] = v;
@@ -74,7 +105,9 @@ export const useEstimateConfig = create<CfgState>((set, get) => ({
     const c = get().cfg;
     const prices = { ...c.prices }; delete prices[name];
     const buy = { ...c.buy }; delete buy[name];
-    get().patch({ extraMaterials: c.extraMaterials.filter((x) => x !== name), prices, buy, hidden: c.hidden.filter((k) => k !== 'm:' + name) });
+    const groups = { ...c.groups }; delete groups['m:' + name];
+    const renames = { ...c.renames }; delete renames['m:' + name];
+    get().patch({ extraMaterials: c.extraMaterials.filter((x) => x !== name), prices, buy, groups, renames, hidden: c.hidden.filter((k) => k !== 'm:' + name) });
   },
   addCustom: (r) => get().patch({ custom: [...get().cfg.custom, r] }),
   patchCustom: (id, p) => get().patch({ custom: get().cfg.custom.map((r) => (r.id === id ? { ...r, ...p } : r)) }),
@@ -83,7 +116,24 @@ export const useEstimateConfig = create<CfgState>((set, get) => ({
     const h = get().cfg.hidden;
     get().patch({ hidden: h.includes(key) ? h.filter((k) => k !== key) : [...h, key] });
   },
-  replace: (c) => { const n = { ...DEFAULT_ESTIMATE_CONFIG, ...c, renames: { ...(c.renames ?? {}) } }; persist(n); set({ cfg: n }); },
+  setGroup: (key, group) => get().patch({ groups: { ...get().cfg.groups, [key]: group } }),
+  setGroups: (map) => get().patch({ groups: { ...get().cfg.groups, ...map } }),
+  renameGroup: (oldName, newName) => {
+    const n = newName.trim();
+    if (!n || n === oldName) return;
+    const c = get().cfg;
+    const groups: Record<string, string> = {};
+    Object.entries(c.groups).forEach(([k, v]) => { groups[k] = v === oldName ? n : v; });
+    get().patch({ groups, groupOrder: c.groupOrder.map((g) => (g === oldName ? n : g)) });
+  },
+  deleteGroup: (name) => {
+    const c = get().cfg;
+    const groups: Record<string, string> = {};
+    Object.entries(c.groups).forEach(([k, v]) => { if (v !== name) groups[k] = v; });
+    get().patch({ groups, groupOrder: c.groupOrder.filter((g) => g !== name) });
+  },
+  setPosOrder: (keys) => get().patch({ posOrder: keys }),
+  replace: (c) => { const n = { ...DEFAULT_ESTIMATE_CONFIG, ...c, renames: { ...(c.renames ?? {}) }, groups: { ...(c.groups ?? {}) } }; persist(n); set({ cfg: n }); },
   resetAll: () => { persist(DEFAULT_ESTIMATE_CONFIG); set({ cfg: { ...DEFAULT_ESTIMATE_CONFIG } }); },
   resetCoefs: () => get().patch({ markupPercent: 0, laborK: 1, vatPercent: 0, roundQty: 0 }),
 }));
@@ -117,11 +167,13 @@ export function resolveEstimate(local: Estimate | undefined, cfg: EstimateConfig
   const lk = coef(L.laborK, cfg.laborK, 1);
   const vt = coef(L.vatPercent, cfg.vatPercent, 0);
   const rq = coef(L.roundQty, cfg.roundQty, 0);
+  const hideDetails = (L as { hideDetails?: boolean }).hideDetails ?? (cfg as unknown as { hideDetails?: boolean }).hideDetails ?? false;
   return {
     prices, workPrices, buy, workBuy, hidden, renames,
     globalCustom: cfg.custom ?? [], localCustom: L.custom ?? [],
     markupPercent: mk.v, laborK: lk.v, vatPercent: vt.v, roundQty: rq.v,
     priceSrc, workPriceSrc, buySrc, workBuySrc,
     coefSrc: { markup: mk.s, labor: lk.s, vat: vt.s, round: rq.s },
-  };
+    hideDetails,
+  } as Effective;
 }

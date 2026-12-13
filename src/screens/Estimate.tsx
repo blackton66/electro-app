@@ -1,0 +1,409 @@
+import { useMemo, useState } from 'react';
+import type { Estimate as EstimateData, EstimateRow, PlanData } from '../model/types';
+import { newId } from '../model/helpers';
+import { calcAll } from '../calc/electric';
+import { buildEstimate, ESTIMATE_TEMPLATES, roundUp, type Src } from '../calc/prices';
+import { resolveEstimate, useEstimateConfig } from '../state/estimateStore';
+import { estimateHtml, money, tgChats, tgMessage, useTelegram, type EstimateLine } from '../state/telegram';
+import { useAppStore } from '../state/store';
+import EstimateSettings from './EstimateSettings';
+import PriceSync from '../ui/PriceSync';
+import { RecipientsDialog, SendComposer } from '../ui/TelegramDialogs';
+
+const saveFile = (name: string, text: string, mime: string) => {
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob(['\uFEFF' + text], { type: mime }));
+  a.download = name;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1500);
+};
+const csv = (rows: (string | number)[][]) => rows.map((r) => r.map((v) => `"${String(v).replace(/"/g, '""')}"`).join(';')).join('\r\n');
+const srcLabel = (s: Src | 'calc') => (s === 'local' ? 'заказ' : s === 'global' ? 'общая' : s === 'calc' ? 'расчёт' : 'встроен.');
+const chip = (s: Src | 'calc'): React.CSSProperties => ({
+  fontSize: 10, fontWeight: 700, padding: '1px 6px', borderRadius: 9, marginLeft: 6,
+  background: s === 'local' ? '#e8f0fb' : s === 'global' ? '#efe9dd' : '#f1f3f5',
+  color: s === 'local' ? '#1f6fb2' : s === 'global' ? '#c2622c' : '#8a94a0',
+});
+const inp: React.CSSProperties = { width: 96, padding: '3px 6px', fontSize: 13 };
+const nameInp: React.CSSProperties = { width: '100%', minWidth: 200, padding: '3px 6px', fontSize: 13 };
+const ESTIMATE_PRINT = '@media print { .calc-body .no-print, .topbar { display:none !important; } .calc-body{overflow:visible !important;} }';
+
+export default function Estimate({ data, onBack }: { data: PlanData; onBack: () => void }) {
+  const updateCurrent = useAppStore((s) => s.updateCurrent);
+  const current = useAppStore((s) => s.current);
+  const cfg = useEstimateConfig((s) => s.cfg);
+  const tg = useTelegram();
+  const [globalOpen, setGlobalOpen] = useState(false);
+  const [tpl, setTpl] = useState(ESTIMATE_TEMPLATES[0].id);
+  const [manualChat, setManualChat] = useState('');
+  const [tgOpen, setTgOpen] = useState(false);
+  const [sendOpen, setSendOpen] = useState(false);
+  const [sendWithFile, setSendWithFile] = useState(true);
+  const [syncOpen, setSyncOpen] = useState(false);
+
+  const calcs = useMemo(() => calcAll(data), [data]);
+  const local: EstimateData = data.estimate ?? {};
+  const eff = useMemo(() => resolveEstimate(local, cfg), [local, cfg]);
+  const est = useMemo(() => buildEstimate(data, calcs, eff), [data, calcs, eff]);
+  const lines = est.lines;
+  const totals = est.totals;
+
+  const setEst = (patch: Partial<EstimateData>) =>
+    updateCurrent((p) => ({ ...p, data: { ...p.data, estimate: { ...(p.data.estimate ?? {}), ...patch } } }));
+  const setKey = (field: 'prices' | 'workPrices' | 'buy' | 'workBuy', key: string, v: number) =>
+    setEst({ [field]: { ...(local[field] ?? {}), [key]: v } } as Partial<EstimateData>);
+  const dropKey = (field: 'prices' | 'workPrices' | 'buy' | 'workBuy', key: string) => {
+    const m = { ...(local[field] ?? {}) };
+    delete m[key];
+    setEst({ [field]: m } as Partial<EstimateData>);
+  };
+  const setRenameLocal = (key: string, name: string) => {
+    const r = { ...(local.renames ?? {}) };
+    if (name.trim() === '') delete r[key]; else r[key] = name;
+    setEst({ renames: r });
+  };
+  const resetRenameLocal = (key: string) => {
+    const r = { ...(local.renames ?? {}) };
+    delete r[key];
+    setEst({ renames: r });
+  };
+  const hideLocal = (key: string) => setEst({ hidden: [...new Set([...(local.hidden ?? []), key])] });
+  const unhideLocal = (key: string) => setEst({ hidden: (local.hidden ?? []).filter((k) => k !== key) });
+  const addCustom = (section: 'mat' | 'work') =>
+    setEst({ custom: [...(local.custom ?? []), { id: newId(), section, name: section === 'mat' ? 'Расходные материалы (заказ)' : 'Дополнительные работы (заказ)', unit: 'компл', qty: 1, price: 0 }] });
+  const patchCustom = (id: string, p: Partial<EstimateRow>) => setEst({ custom: (local.custom ?? []).map((r) => (r.id === id ? { ...r, ...p } : r)) });
+  const delCustom = (id: string) => setEst({ custom: (local.custom ?? []).filter((r) => r.id !== id) });
+  const applyTemplate = () => {
+    const t = ESTIMATE_TEMPLATES.find((x) => x.id === tpl);
+    if (!t) return;
+    setEst({ custom: [...(local.custom ?? []), ...t.rows.map((r) => ({ id: newId(), section: r.section, name: r.name, unit: r.unit, qty: r.qty, price: r.price }))] });
+  };
+  const resetLocalAll = () => {
+    if (confirm('Сбросить все правки сметы этого заказа к общим настройкам?')) updateCurrent((p) => ({ ...p, data: { ...p.data, estimate: {} } }));
+  };
+  const toggleDetails = () => setEst({ hideDetails: !eff.hideDetails });
+  const localOverrideCount =
+    Object.keys(local.prices ?? {}).length + Object.keys(local.workPrices ?? {}).length +
+    Object.keys(local.buy ?? {}).length + Object.keys(local.workBuy ?? {}).length +
+    (local.custom?.length ?? 0) + (local.hidden?.length ?? 0) + Object.keys(local.renames ?? {}).length +
+    ['markupPercent', 'laborK', 'vatPercent', 'roundQty', 'hideDetails'].filter((k) => (local as Record<string, unknown>)[k] !== undefined).length;
+  const hiddenLocal = (local.hidden ?? []).filter((k) => !(cfg.hidden ?? []).includes(k));
+  const hiddenGlobalCount = (local.hidden ?? []).length - hiddenLocal.length;
+
+  const project = current?.name ?? 'Проект';
+  const address = current?.address ?? '';
+  const tgLines: EstimateLine[] = lines.map((l) => ({ section: l.section === 'mat' ? 'Материал' : 'Работа', name: l.name, unit: l.unit, qty: l.qty, price: l.price, sum: l.sum }));
+  const html = useMemo(() => estimateHtml(project, address, tgLines, totals), [project, address, tgLines, totals]);
+
+  const exportEstimate = () => saveFile('estimate.csv', csv([
+    ['Раздел', 'Наименование', 'Ед.', 'Расчёт', 'К оплате', 'Цена', 'Сумма', 'Источник цены'],
+    ...lines.map((l) => [l.section === 'mat' ? 'Материал' : 'Работа', l.name, l.unit, l.calcQty, l.qty, l.price, Math.round(l.sum), srcLabel(l.priceSrc)]),
+    ['ИТОГО', 'Материалы', '', '', '', '', Math.round(totals.mat), ''],
+    ['ИТОГО', 'Наценка', '', '', '', '', Math.round(totals.markup), ''],
+    ['ИТОГО', 'Работы', '', '', '', '', Math.round(totals.work), ''],
+    ['ИТОГО', 'НДС', '', '', '', '', Math.round(totals.vat), ''],
+    ['ИТОГО', 'Всего', '', '', '', '', Math.round(totals.total), ''],
+  ]), 'text/csv;charset=utf-8');
+
+  const findChats = async () => {
+    tg.setBusy('Поиск чатов…');
+    try {
+      const c = await tgChats(tg.cfg.token);
+      tg.setFound(c);
+      if (!c.length) alert('Чатов не найдено. Напишите боту сообщение и повторите поиск.');
+    } catch (e) {
+      alert('Telegram: ' + (e instanceof Error ? e.message : String(e)));
+    }
+    tg.setBusy('');
+  };
+  const copyText = () => {
+    void navigator.clipboard.writeText(tgMessage(project, address, tgLines, totals).replace(/<[^>]+>/g, ''));
+    tg.setBusy('Скопировано ✓');
+    setTimeout(() => tg.setBusy(''), 2000);
+  };
+  const openSend = (withFile: boolean) => { setSendWithFile(withFile); setSendOpen(true); };
+
+  if (globalOpen) return <EstimateSettings onBack={() => setGlobalOpen(false)} />;
+
+  const renderRows = (section: 'mat' | 'work') => (
+    <>
+      {lines.filter((l) => l.section === section && !l.custom).map((l) => {
+        const rawKey = l.key.slice(2);
+        const priceField = section === 'mat' ? 'prices' : 'workPrices';
+        const buyField = section === 'mat' ? 'buy' : 'workBuy';
+        const localRename = (local.renames ?? {})[l.key];
+        return (
+          <tr key={l.key}>
+            <td>
+              <input
+                style={nameInp}
+                value={localRename ?? l.name}
+                placeholder={l.baseName}
+                title="Своё название в этом заказе (привязка сохраняется)"
+                onChange={(e) => setRenameLocal(l.key, e.target.value)}
+              />
+              <span style={chip(l.priceSrc)}>{srcLabel(l.priceSrc)}</span>
+              {l.renamed && localRename === undefined && <span style={chip('global')}>общее имя</span>}
+              {localRename !== undefined && <button className="btn mini" title="Вернуть имя" onClick={() => resetRenameLocal(l.key)}>↺ имя</button>}
+            </td>
+            <td>{l.unit}</td>
+            <td className="muted">{l.calcQty}</td>
+            <td>
+              <input style={inp} type="number" step="any" value={l.qty} onChange={(e) => setKey(buyField, rawKey, Number(e.target.value) || 0)} />
+              {l.qtySrc === 'local' && <button className="btn mini" title="Вернуть расчётное количество" onClick={() => dropKey(buyField, rawKey)}>↺</button>}
+            </td>
+            <td>
+              <input style={inp} type="number" step="any" value={l.price} onChange={(e) => setKey(priceField, rawKey, Number(e.target.value) || 0)} />
+              {l.priceSrc === 'local' && <button className="btn mini" title="Вернуть общую цену" onClick={() => dropKey(priceField, rawKey)}>×</button>}
+            </td>
+            <td style={{ fontWeight: 700 }}>{money(l.sum)}</td>
+            <td className="no-print"><button className="btn mini danger" title="Убрать из сметы этого заказа" onClick={() => hideLocal(l.key)}>убрать</button></td>
+          </tr>
+        );
+      })}
+      {lines.filter((l) => l.section === section && l.custom).map((l) => (
+        <tr key={l.key} style={{ background: l.globalRow ? '#fdf9f2' : '#f3f8fd' }}>
+          <td>
+            {l.globalRow
+              ? <>{l.name}<span style={chip('global')}>общая строка</span></>
+              : <input style={nameInp} value={l.name} onChange={(e) => patchCustom(l.rowId!, { name: e.target.value })} />}
+          </td>
+          <td>{l.globalRow ? l.unit : <input style={{ width: 70 }} value={l.unit} onChange={(e) => patchCustom(l.rowId!, { unit: e.target.value })} />}</td>
+          <td className="muted small">{l.globalRow ? 'общая' : 'заказ'}</td>
+          <td>{l.globalRow ? l.qty : <input style={inp} type="number" step="any" value={l.qty} onChange={(e) => patchCustom(l.rowId!, { qty: Number(e.target.value) || 0 })} />}</td>
+          <td>{l.globalRow ? money(l.price) : <input style={inp} type="number" step="any" value={l.price} onChange={(e) => patchCustom(l.rowId!, { price: Number(e.target.value) || 0 })} />}</td>
+          <td style={{ fontWeight: 700 }}>{money(l.sum)}</td>
+          <td className="no-print">
+            {l.globalRow
+              ? <button className="btn mini" title="Скрыть общую строку в этом заказе" onClick={() => hideLocal(l.key)}>скрыть</button>
+              : <button className="btn mini danger" onClick={() => delCustom(l.rowId!)}>удал.</button>}
+          </td>
+        </tr>
+      ))}
+    </>
+  );
+
+  return (
+    <div className="calc-page">
+      <style>{ESTIMATE_PRINT}</style>
+      <div className="topbar">
+        <button className="btn" onClick={onBack}>← Расчёты</button>
+        <div className="title">Смета · {project}</div>
+        <div className="spacer" />
+        <button className={`btn ${eff.hideDetails ? 'primary' : ''}`} onClick={toggleDetails} title="Объединять работы по кабелю и штробам в одну строку">
+          {eff.hideDetails ? '✓ Укрупнённая' : 'Детальная смета'}
+        </button>
+        <button className="btn" onClick={() => setGlobalOpen(true)}>Общие настройки</button>
+        <button className="btn" onClick={() => setSyncOpen(true)}>Цены с сайта</button>
+        <button className="btn" onClick={() => setTgOpen(true)}>Получатели и токен</button>
+        <button className="btn" onClick={exportEstimate}>CSV: смета</button>
+        <button className="btn" onClick={() => saveFile(`Смета — ${project}.html`, html, 'text/html;charset=utf-8')}>HTML</button>
+        <button className="btn primary" onClick={() => window.print()}>Печать</button>
+      </div>
+      <div className="calc-body">
+        <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', marginBottom: 14 }}>
+          <div style={{ background: '#fff', border: '1px solid #d5dde6', borderRadius: 8, padding: '10px 14px', minWidth: 150 }}>
+            <b style={{ fontSize: 26, fontWeight: 800, color: '#c2622c' }}>{money(totals.total)} ₽</b>
+            <div className="muted small">итого по заказу</div>
+          </div>
+          <div style={{ background: '#fff', border: '1px solid #d5dde6', borderRadius: 8, padding: '10px 14px', minWidth: 130 }}>
+            <b style={{ fontSize: 20, fontWeight: 700 }}>{money(totals.mat)}</b><span className="muted small"> ₽ материалы</span>
+            {totals.markup > 0 && <div className="muted small">+ наценка {money(totals.markup)} ₽</div>}
+          </div>
+          <div style={{ background: '#fff', border: '1px solid #d5dde6', borderRadius: 8, padding: '10px 14px', minWidth: 130 }}>
+            <b style={{ fontSize: 20, fontWeight: 700 }}>{money(totals.work)}</b><span className="muted small"> ₽ работы</span>
+            {totals.vat > 0 && <div className="muted small">+ НДС {money(totals.vat)} ₽</div>}
+          </div>
+          <div style={{ background: '#fff', border: '1px solid #d5dde6', borderRadius: 8, padding: '10px 14px', minWidth: 120 }}>
+            <b style={{ fontSize: 20, fontWeight: 700 }}>{lines.length}</b><span className="muted small"> позиций</span>
+            <div className="muted small">{localOverrideCount} правок заказа</div>
+          </div>
+        </div>
+
+        <div className="card no-print">
+          <div className="row-between">
+            <h2>Коэффициенты этого заказа</h2>
+            <div className="actions">
+              <button className="btn" onClick={() => setSyncOpen(true)}>Цены с сайта</button>
+              <button className="btn" onClick={() => setGlobalOpen(true)}>Изменить общие</button>
+              <button className="btn danger" onClick={resetLocalAll} disabled={localOverrideCount === 0}>Сбросить правки заказа</button>
+            </div>
+          </div>
+          <div className="muted small" style={{ marginBottom: 10 }}>Пустое поле — берётся общее значение. Введённое действует только в этом заказе. Названия позиций тоже можно переопределить здесь.</div>
+          <div className="form-row">
+            <label>Наценка, % <span style={chip(eff.coefSrc.markup)}>{srcLabel(eff.coefSrc.markup)}</span>
+              <input type="number" step="1" value={local.markupPercent ?? ''} placeholder={String(cfg.markupPercent)}
+                onChange={(e) => setEst({ markupPercent: e.target.value === '' ? undefined : Number(e.target.value) })} />
+            </label>
+            <label>Коэффициент работ <span style={chip(eff.coefSrc.labor)}>{srcLabel(eff.coefSrc.labor)}</span>
+              <input type="number" step="0.05" value={local.laborK ?? ''} placeholder={String(cfg.laborK)}
+                onChange={(e) => setEst({ laborK: e.target.value === '' ? undefined : Number(e.target.value) })} />
+            </label>
+            <label>НДС, % <span style={chip(eff.coefSrc.vat)}>{srcLabel(eff.coefSrc.vat)}</span>
+              <input type="number" step="1" value={local.vatPercent ?? ''} placeholder={String(cfg.vatPercent)}
+                onChange={(e) => setEst({ vatPercent: e.target.value === '' ? undefined : Number(e.target.value) })} />
+            </label>
+            <label>Округление до <span style={chip(eff.coefSrc.round)}>{srcLabel(eff.coefSrc.round)}</span>
+              <input type="number" step="1" value={local.roundQty ?? ''} placeholder={String(cfg.roundQty)}
+                onChange={(e) => setEst({ roundQty: e.target.value === '' ? undefined : Number(e.target.value) })} />
+            </label>
+            <label>Шаблон строки
+              <select value={tpl} onChange={(e) => setTpl(e.target.value)}>
+                {ESTIMATE_TEMPLATES.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
+              </select>
+            </label>
+            <button className="btn" onClick={applyTemplate}>Добавить в заказ</button>
+          </div>
+          <div className="muted small" style={{ marginTop: 8 }}>
+            Пример округления: расчёт 133 м при шаге {eff.roundQty || 0} → к покупке {roundUp(133, eff.roundQty)} м (если не переопределено вручную).
+          </div>
+          {(hiddenLocal.length > 0 || hiddenGlobalCount > 0) && (
+            <div style={{ marginTop: 10 }}>
+              <div className="tool-caption">Убранные строки этого заказа</div>
+              <div className="actions">
+                {hiddenLocal.map((k) => <button key={k} className="btn mini" onClick={() => unhideLocal(k)}>{k.slice(2)} · вернуть</button>)}
+                {hiddenGlobalCount > 0 && <button className="btn mini" onClick={() => setGlobalOpen(true)}>ещё {hiddenGlobalCount} скрыто общими настройками</button>}
+              </div>
+            </div>
+          )}
+        </div>
+
+        <div className="card no-print">
+          <div className="row-between">
+            <h2>Отправка сметы</h2>
+            <div className="actions">
+              <button className="btn" onClick={() => setTgOpen(true)}>Получатели и токен</button>
+              <button className="btn primary" onClick={() => openSend(true)}>Что отправится заказчику</button>
+            </div>
+          </div>
+          <div className="muted small" style={{ marginBottom: 10 }}>
+            Перед отправкой открывается окно с составом сообщения и живым предпросмотром: адрес, итоги, списки материалов и работ, число позиций, приветствие, подпись и вложение.
+          </div>
+          <div className="form-row" style={{ alignItems: 'flex-end' }}>
+            <label style={{ flex: '1 1 260px' }}>Получатель по умолчанию
+              <select value={tg.cfg.chatId} onChange={(e) => tg.setCfg({ chatId: e.target.value })}>
+                <option value="">— выберите —</option>
+                {tg.recipients.map((r) => <option key={r.id} value={r.chatId}>{r.title} · {r.chatId}</option>)}
+              </select>
+            </label>
+            <button className="btn" onClick={() => void findChats()}>Найти чаты</button>
+            <button className="btn primary" onClick={() => openSend(true)}>Отправить в Telegram</button>
+            <button className="btn" onClick={() => openSend(false)}>Только сообщение</button>
+            <button className="btn" onClick={copyText}>Копировать текст</button>
+            {tg.busy && <span className="muted small">{tg.busy}</span>}
+          </div>
+          {tg.recipients.length > 0 && (
+            <div style={{ marginTop: 10 }}>
+              <div className="tool-caption">Сохранённые чаты — крестик удаляет</div>
+              <div className="actions">
+                {tg.recipients.map((r) => (
+                  <span key={r.id} className={tg.cfg.chatId === r.chatId ? 'btn mini active' : 'btn mini'} style={{ display: 'inline-flex', gap: 6, alignItems: 'center' }}>
+                    <button style={{ border: 'none', background: 'transparent', cursor: 'pointer', font: 'inherit' }} onClick={() => tg.setCfg({ chatId: r.chatId })}>{r.title}</button>
+                    <button style={{ border: 'none', background: 'transparent', cursor: 'pointer', color: '#c0392b', fontWeight: 700 }} title="Удалить чат" onClick={() => tg.removeRecipient(r.id)}>×</button>
+                  </span>
+                ))}
+              </div>
+            </div>
+          )}
+          {tg.found.length > 0 && (
+            <div style={{ marginTop: 10 }}>
+              <div className="tool-caption">Найденные чаты — нажмите, чтобы сохранить</div>
+              <div className="actions">
+                {tg.found.map((c) => <button key={c.id} className="btn mini" onClick={() => tg.addRecipient(c.id, c.title)}>{c.title} · {c.id}</button>)}
+                <button className="btn mini" onClick={() => tg.setFound([])}>Очистить поиск</button>
+              </div>
+            </div>
+          )}
+          <div className="form-row" style={{ marginTop: 10, alignItems: 'flex-end' }}>
+            <label>Добавить chat_id вручную
+              <input value={manualChat} onChange={(e) => setManualChat(e.target.value)} placeholder="123456789" />
+            </label>
+            <button className="btn" onClick={() => { if (manualChat.trim()) { tg.addRecipient(manualChat.trim(), manualChat.trim()); setManualChat(''); } }}>Добавить</button>
+            <button className="btn" onClick={() => setTgOpen(true)}>Все получатели и токен</button>
+          </div>
+        </div>
+
+        <div className="card">
+          <div className="row-between">
+            <h2>Смета: материалы</h2>
+            <div className="actions no-print">
+              <button className="btn" onClick={() => setSyncOpen(true)}>Цены с сайта</button>
+              <button className="btn" onClick={() => addCustom('mat')}>+ строка заказа</button>
+            </div>
+          </div>
+          <div className="muted small" style={{ marginBottom: 8 }}>Название, количество и цена редактируются для этого заказа; привязка расчёта сохраняется. ↺ / × возвращают общее значение. «убрать» удаляет позицию из сметы этого заказа (вернуть — в блоке коэффициентов).</div>
+          <div style={{ overflowX: 'auto' }}>
+            <table className="table">
+              <thead><tr><th>Материал</th><th>Ед.</th><th>Расчёт</th><th>К оплате</th><th>Цена, ₽</th><th>Сумма, ₽</th><th className="no-print" /></tr></thead>
+              <tbody>
+                {renderRows('mat')}
+                <tr><td colSpan={5}><b>Материалы</b></td><td><b>{money(totals.mat)}</b></td><td className="no-print" /></tr>
+                {totals.markup > 0 && <tr><td colSpan={5}>Наценка {eff.markupPercent}%</td><td>{money(totals.markup)}</td><td className="no-print" /></tr>}
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <div className="card">
+          <div className="row-between">
+            <h2>Смета: работы</h2>
+            <div className="actions no-print"><button className="btn" onClick={() => addCustom('work')}>+ строка заказа</button></div>
+          </div>
+          <div className="muted small" style={{ marginBottom: 8 }}>
+            {eff.hideDetails ? 'Режим «укрупнённая»: прокладка кабеля (трассы+опуски) и штробление идут одной строкой по каждому сечению/объёму.' : 'Режим «детальная»: работы разбиты по видам (потолок, опуски, штробы). Переключите вверху.'}
+          </div>
+          <div style={{ overflowX: 'auto' }}>
+            <table className="table">
+              <thead><tr><th>Работа</th><th>Ед.</th><th>Объём</th><th>К оплате</th><th>Цена, ₽</th><th>Сумма, ₽</th><th className="no-print" /></tr></thead>
+              <tbody>
+                {renderRows('work')}
+                {totals.laborAdj !== 0 && <tr><td colSpan={5}>Коэффициент работ ×{eff.laborK.toFixed(2)}</td><td>{money(totals.laborAdj)}</td><td className="no-print" /></tr>}
+                <tr><td colSpan={5}><b>Работы</b></td><td><b>{money(totals.work)}</b></td><td className="no-print" /></tr>
+                {totals.vat > 0 && <tr><td colSpan={5}>НДС {eff.vatPercent}%</td><td>{money(totals.vat)}</td><td className="no-print" /></tr>}
+                <tr style={{ background: '#f4efe4' }}><td colSpan={5}><b>ВСЕГО ПО ЗАКАЗУ</b></td><td><b>{money(totals.total)} ₽</b></td><td className="no-print" /></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+
+      <PriceSync
+        open={syncOpen}
+        onClose={() => setSyncOpen(false)}
+        lines={lines}
+        onLocal={(prices, customs) => setEst({
+          prices: { ...(local.prices ?? {}), ...prices },
+          custom: [...(local.custom ?? []), ...customs],
+        })}
+      />
+      <RecipientsDialog
+        open={tgOpen}
+        onClose={() => setTgOpen(false)}
+        token={tg.cfg.token}
+        chatId={tg.cfg.chatId}
+        recipients={tg.recipients}
+        found={tg.found}
+        busy={tg.busy}
+        onToken={(v) => tg.setCfg({ token: v })}
+        onChatId={(v) => tg.setCfg({ chatId: v })}
+        onAdd={(id, title) => tg.addRecipient(id, title)}
+        onRemove={(id) => tg.removeRecipient(id)}
+        onFound={(v) => tg.setFound(v)}
+        onBusy={(v) => tg.setBusy(v)}
+      />
+      <SendComposer
+        open={sendOpen}
+        onClose={() => setSendOpen(false)}
+        project={project}
+        address={address}
+        lines={tgLines}
+        totals={totals}
+        html={html}
+        cfg={tg.cfg}
+        recipients={tg.recipients}
+        initialWithFile={sendWithFile}
+        onBusy={(v) => tg.setBusy(v)}
+      />
+    </div>
+  );
+}

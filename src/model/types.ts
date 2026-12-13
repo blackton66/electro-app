@@ -37,6 +37,7 @@ export interface Estimate {
   laborK?: number;
   vatPercent?: number;
   roundQty?: number;
+  hideDetails?: boolean;
 }
 export interface ProjectSettings {
   ceilingMm: number; wallOffsetMm: number; reservePercent: number; voltage: number; maxBoxCables: number;
