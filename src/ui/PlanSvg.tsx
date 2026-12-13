@@ -6,6 +6,7 @@ import { bindToWalls, innerSpan, pointOnWallW, projectOnWall, wallAngle, wallLen
 import { duplicateWall, overlapsExisting, smartPoint, snapKindLabel, wallEndFrom } from '../geometry/snap';
 import { roomRectAt, roomRects } from '../geometry/rooms';
 import { computeCableDraw } from '../geometry/cables';
+import { buildDimChains } from '../geometry/dims';
 
 export interface LabelFilter { socket: boolean; switch: boolean; light: boolean; junction: boolean; room: boolean; }
 type BoxVariant = 'socket' | 'light' | 'weak' | 'other';
@@ -403,43 +404,6 @@ export default function PlanSvg(p: Props) {
     return { angle, flip: side > 0 ? -1 : 1 };
   };
 
-  /* Монтажная привязка точки: размер вдоль стены от её начала либо координаты X/Y. */
-  const pointDims = (d: ElecPoint) => {
-    const w = d.wallId ? p.data.walls.find((q) => q.id === d.wallId) : undefined;
-    if (w) {
-      const L = wallLen(w) || 1;
-      const along = clamp(projectOnWall(w, d.x, d.y), 0, L);
-      const horiz = Math.abs(w.y1 - w.y2) < 1;
-      const off = w.thickness / 2 + 260;
-      const room = p.data.rooms.find((r) => r.id === d.roomId);
-      const inRoom = (qx: number, qy: number) => !!room && roomRects(room).some((q) => qx >= q.x && qx <= q.x + q.w && qy >= q.y && qy <= q.y + q.h);
-      const side = inRoom(d.x + (horiz ? 0 : off), d.y + (horiz ? off : 0)) ? -1 : 1;
-      const ox = horiz ? 0 : off * side;
-      const oy = horiz ? off * side : 0;
-      const t = along / L;
-      const ax = w.x1 + (w.x2 - w.x1) * t + ox;
-      const ay = w.y1 + (w.y2 - w.y1) * t + oy;
-      const sx = w.x1 + ox, sy = w.y1 + oy;
-      const tick = horiz ? { x: 0, y: px(5) } : { x: px(5), y: 0 };
-      return (
-        <g key={'dim' + d.id} style={{ pointerEvents: 'none' }}>
-          <line x1={d.x} y1={d.y} x2={ax} y2={ay} stroke={DIM_COLOR} strokeWidth={1} strokeDasharray="3 3" vectorEffect="non-scaling-stroke" />
-          <line x1={sx} y1={sy} x2={ax} y2={ay} stroke={DIM_COLOR} strokeWidth={1.2} vectorEffect="non-scaling-stroke" />
-          <line x1={sx - tick.x} y1={sy - tick.y} x2={sx + tick.x} y2={sy + tick.y} stroke={DIM_COLOR} strokeWidth={1.5} vectorEffect="non-scaling-stroke" />
-          <line x1={ax - tick.x} y1={ay - tick.y} x2={ax + tick.x} y2={ay + tick.y} stroke={DIM_COLOR} strokeWidth={1.5} vectorEffect="non-scaling-stroke" />
-          <text x={(sx + ax) / 2 + (horiz ? 0 : -px(5))} y={(sy + ay) / 2 + (horiz ? -px(5) : px(4))} fontSize={px(10)} fill={DIM_COLOR} fontWeight={700} textAnchor="middle">{Math.round(along)}</text>
-        </g>
-      );
-    }
-    return (
-      <g key={'dim' + d.id} style={{ pointerEvents: 'none' }}>
-        <line x1={0} y1={d.y} x2={d.x} y2={d.y} stroke={DIM_COLOR} strokeWidth={1} strokeDasharray="4 4" vectorEffect="non-scaling-stroke" opacity={0.6} />
-        <line x1={d.x} y1={0} x2={d.x} y2={d.y} stroke={DIM_COLOR} strokeWidth={1} strokeDasharray="4 4" vectorEffect="non-scaling-stroke" opacity={0.6} />
-        <text x={d.x + px(8)} y={d.y + px(15)} fontSize={px(10)} fill={DIM_COLOR} fontWeight={700}>X {Math.round(d.x)} · Y {Math.round(d.y)}</text>
-      </g>
-    );
-  };
-
   const step = scale > 0.09 ? 100 : scale > 0.02 ? 500 : 1000;
   const gx0 = Math.floor((-pos.x / scale) / step) * step, gx1 = (size.w - pos.x) / scale;
   const gy0 = Math.floor((-pos.y / scale) / step) * step, gy1 = (size.h - pos.y) / scale;
@@ -448,10 +412,12 @@ export default function PlanSvg(p: Props) {
     for (let v = gx0; v <= gx1 && gridV.length < 400; v += step) gridV.push(v);
     for (let v = gy0; v <= gy1 && gridH.length < 400; v += step) gridH.push(v);
   }
+
+  /* Единый пул занятых прямоугольников: имена и размеры не налезают друг на друга. */
+  const placed: SLabel[] = [];
+  const hit = (l: SLabel, yy: number, xx: number) => placed.some((q) => xx < q.x + q.w && q.x < xx + l.w && yy < q.y + q.h && q.y < yy + l.h);
   const labels: SLabel[] = [];
   if (p.showLabels) {
-    const placed: SLabel[] = [];
-    const hit = (l: SLabel, yy: number, xx: number) => placed.some((q) => xx < q.x + q.w && q.x < xx + l.w && yy < q.y + q.h && q.y < yy + l.h);
     if (p.showZones && p.labelFilter.room) {
       p.data.rooms.forEach((r, i) => {
         const q0 = roomRects(r)[0];
@@ -487,6 +453,34 @@ export default function PlanSvg(p: Props) {
     });
     labels.push(...placed);
   }
+
+  const toS = (x: number, y: number): Pt => ({ x: x * scale + pos.x, y: y * scale + pos.y });
+  /* Размерные цепи за гранью стены; значения в см от внутреннего края (просвета). */
+  const dimChains = p.showPointDims ? buildDimChains(p.data, allPts) : [];
+  const dimLabels: SLabel[] = [];
+  if (p.showPointDims) {
+    const pushDimChip = (ax: number, ay: number, text: string, prefer: [number, number][]): SLabel => {
+      const l: SLabel = { x: ax, y: ay, w: text.length * 5.6 + 8, h: 13, fs: 9, text, stroke: DIM_COLOR };
+      const offs: [number, number][] = [...prefer, [10, -18], [-10, -18], [10, 6], [-10, 6], [24, -6], [-24, -6]];
+      for (const [ox, oy] of offs) {
+        const xx = ax + ox - (ox < 0 ? l.w : 0), yy = ay + oy - (oy < 0 ? l.h : 0);
+        if (!hit(l, yy, xx)) { const c = { ...l, x: xx, y: yy }; placed.push(c); dimLabels.push(c); return c; }
+      }
+      const c = { ...l, x: ax + 8, y: ay - 16 }; placed.push(c); dimLabels.push(c); return c;
+    };
+    for (const ch of dimChains) {
+      const outY = ch.ny * ch.side;
+      const outX = ch.nx * ch.side;
+      const prefer: [number, number][] = ch.orient === 'h'
+        ? (outY < 0 ? [[-8, -16], [8, -16], [-8, 4], [8, 4]] : [[-8, 4], [8, 4], [-8, -16], [8, -16]])
+        : (outX < 0 ? [[-12, -6], [-12, 6], [4, -6], [4, 6]] : [[4, -6], [4, 6], [-12, -6], [-12, 6]]);
+      for (const t of ch.ticks) {
+        const a = toS(t.lx, t.ly);
+        pushDimChip(a.x, a.y, String(t.value), prefer);
+      }
+    }
+  }
+
   const ghost: { kind: PointKind; x: number; y: number } | null = (() => {
     if (p.editLinkId || !cursor || !POINT_TOOLS.includes(p.tool)) return null;
     const kind = p.tool as PointKind;
@@ -714,7 +708,6 @@ export default function PlanSvg(p: Props) {
               <circle cx={wallDraft.x2} cy={wallDraft.y2} r={px(6)} fill="none" stroke="#27ae60" strokeWidth={2} vectorEffect="non-scaling-stroke" />
             </g>
           )}
-          {p.showPointDims && allPts.map((d) => pointDims(d))}
           {p.showRouting && segs.map((s) => (
             <polyline key={'hit' + s.id} points={s.path.map((q) => q.x + ',' + q.y).join(' ')} fill="none" stroke="transparent" strokeWidth={12} vectorEffect="non-scaling-stroke"
               onPointerDown={(e) => { if (p.tool !== 'select' || p.editLinkId) return; e.stopPropagation(); p.onSelect(s.linkId, 'link'); }} style={{ cursor: 'pointer' }} />
@@ -746,6 +739,22 @@ export default function PlanSvg(p: Props) {
               <circle cx={editTo.x} cy={editTo.y} r={px(10)} fill="none" stroke="#27ae60" strokeWidth={2.5} vectorEffect="non-scaling-stroke" />
             </g>
           )}
+          {p.showPointDims && dimChains.map((ch) => {
+            const tx = ch.nx * ch.side * px(4), ty = ch.ny * ch.side * px(4);
+            return (
+              <g key={'dc' + ch.wallId} style={{ pointerEvents: 'none' }}>
+                {ch.ext.map((e, i) => (
+                  <line key={'e' + i} x1={e.x1} y1={e.y1} x2={e.x2} y2={e.y2} stroke={DIM_COLOR} strokeWidth={1} strokeDasharray={e.free ? '2 4' : undefined} vectorEffect="non-scaling-stroke" opacity={e.free ? 0.35 : 0.7} />
+                ))}
+                <line x1={ch.ax} y1={ch.ay} x2={ch.bx} y2={ch.by} stroke={DIM_COLOR} strokeWidth={1.2} vectorEffect="non-scaling-stroke" opacity={0.9} />
+                <line x1={ch.ax - tx} y1={ch.ay - ty} x2={ch.ax + tx} y2={ch.ay + ty} stroke={DIM_COLOR} strokeWidth={1.5} vectorEffect="non-scaling-stroke" />
+                <line x1={ch.bx - tx} y1={ch.by - ty} x2={ch.bx + tx} y2={ch.by + ty} stroke={DIM_COLOR} strokeWidth={1.5} vectorEffect="non-scaling-stroke" />
+                {ch.ticks.map((t) => (
+                  <line key={t.refId} x1={t.x - tx} y1={t.y - ty} x2={t.x + tx} y2={t.y + ty} stroke={DIM_COLOR} strokeWidth={1.5} vectorEffect="non-scaling-stroke" />
+                ))}
+              </g>
+            );
+          })}
           {boxes.map((b) => {
             const v = boxVariant(b.circuitId);
             const col = p.mono ? '#000' : ci(b.circuitId) >= 0 ? circuitColor(ci(b.circuitId)) : kindInfo('junction').color;
@@ -790,6 +799,12 @@ export default function PlanSvg(p: Props) {
           {draft && <rect x={Math.min(draft.x0, draft.x1)} y={Math.min(draft.y0, draft.y1)} width={Math.abs(draft.x1 - draft.x0)} height={Math.abs(draft.y1 - draft.y0)} fill="rgba(46,204,113,0.15)" stroke="#27ae60" strokeWidth={2} strokeDasharray="6 4" vectorEffect="non-scaling-stroke" style={{ pointerEvents: 'none' }} />}
         </g>
         <g style={{ pointerEvents: 'none' }}>
+          {dimLabels.map((l, i) => (
+            <g key={'dl' + i} transform={tr(l.x, l.y)}>
+              <rect width={l.w} height={l.h} fill="rgba(255,255,255,0.92)" stroke={DIM_COLOR} strokeWidth={1} rx={3} />
+              <text x={4} y={l.fs + 2} fontSize={l.fs} fill={DIM_COLOR} fontWeight={700}>{l.text}</text>
+            </g>
+          ))}
           {hoverWallInfo && (() => {
             const w = hoverWallInfo.w, q = hoverWallInfo.q;
             const dx = w.x2 - w.x1, dy = w.y2 - w.y1;
@@ -884,6 +899,7 @@ export default function PlanSvg(p: Props) {
       {!p.mono && (
         <div style={{ ...chip, position: 'absolute', top: 10, left: 10, borderLeft: '3px solid #16a085' }}>
           <b style={{ color: '#0c6e5f' }}>{modeInfo.label}</b> · отступ {p.data.settings.wallOffsetMm} мм · участков: {segs.length} · коробок: {boxes.length}
+          {p.showPointDims && <span style={{ color: '#0c6e5f', fontWeight: 700 }}> · размеры: см от края стены</span>}
           {hiddenCount > 0 && <span style={{ color: '#c2622c', fontWeight: 700 }}> · скрыто: {hiddenCount}</span>}
           {p.data.circuits.length === 0 && <span style={{ color: '#c0392b', fontWeight: 700 }}> · НЕТ ЛИНИЙ</span>}
         </div>
