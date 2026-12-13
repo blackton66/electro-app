@@ -52,10 +52,9 @@ function sealGaps(walls: Wall[]): Seg[] {
   return segs;
 }
 
-/* ГЛАВНОЕ ИСПРАВЛЕНИЕ: полоса блокировки считается по ТОЛЩИНЕ КАЖДОЙ стены,
-   а не одним общим числом. Раньше несущая 250 мм блокировалась полосой 110 мм —
-   зоны «залезали» в тело стены и точки на стене попадали не в ту комнату. */
-function buildRaster(segs: Seg[], cell: number, gap: number, ext: number): Raster | null {
+/* Полоса блокировки = ровно тело стены (thickness/2), БЕЗ дополнительного зазора:
+   комната прилегает к внутренней грани стены, площадь = внутренняя, белых полос нет. */
+function buildRaster(segs: Seg[], cell: number): Raster | null {
   if (segs.length === 0) return null;
   let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
   segs.forEach((w) => {
@@ -74,7 +73,7 @@ function buildRaster(segs: Seg[], cell: number, gap: number, ext: number): Raste
   const info = segs.map((w) => {
     const dx = w.x2 - w.x1, dy = w.y2 - w.y1;
     const L = Math.hypot(dx, dy);
-    return { w, dx, dy, L, L2: L * L, band: w.thickness / 2 + gap, reach: w.thickness / 2 + gap + ext + 2 };
+    return { w, dx, dy, L, L2: L * L, band: w.thickness / 2, reach: w.thickness / 2 + 2 };
   });
   info.forEach((s, i) => {
     const x1 = Math.min(s.w.x1, s.w.x2) - s.reach, x2 = Math.max(s.w.x1, s.w.x2) + s.reach;
@@ -93,22 +92,14 @@ function buildRaster(segs: Seg[], cell: number, gap: number, ext: number): Raste
         let d: number;
         if (s.L <= 0) d = Math.hypot(x - s.w.x1, y - s.w.y1);
         else {
-          const t = clamp(((x - s.w.x1) * s.dx + (y - s.w.y1) * s.dy) / s.L2, -ext / s.L, 1 + ext / s.L);
+          const t = clamp(((x - s.w.x1) * s.dx + (y - s.w.y1) * s.dy) / s.L2, 0, 1);
           d = Math.hypot(x - (s.w.x1 + s.dx * t), y - (s.w.y1 + s.dy * t));
         }
         if (d <= s.band) { blocked[r * cols + c] = 1; break; }
       }
     }
   }
-  // закрытие волосяных щелей: один проход дилатации
-  const dil = new Uint8Array(blocked);
-  for (let r = 1; r < rows - 1; r++) for (let c = 1; c < cols - 1; c++) {
-    const i = r * cols + c;
-    if (blocked[i]) continue;
-    if (blocked[i - 1] && blocked[i + 1]) dil[i] = 1;
-    else if (blocked[i - cols] && blocked[i + cols]) dil[i] = 1;
-  }
-  return { cols, rows, blocked: dil, minX, minY, cell };
+  return { cols, rows, blocked, minX, minY, cell };
 }
 function floodOutside(ras: Raster): Uint8Array {
   const seen = new Uint8Array(ras.cols * ras.rows);
@@ -182,8 +173,8 @@ function compToRoom(ras: Raster, cp: CompResult, ceiling: number, idx: number): 
     heightMm: ceiling, areaMm2: cp.cells * ras.cell * ras.cell, rects: cp.rects,
   };
 }
-function detect(walls: Wall[], ceiling: number, cell: number, gap: number, ext: number, minArea: number): Room[] {
-  const ras = buildRaster(sealGaps(walls), cell, gap, ext);
+function detect(walls: Wall[], ceiling: number, cell: number, minArea: number): Room[] {
+  const ras = buildRaster(sealGaps(walls), cell);
   if (!ras) return [];
   const outside = floodOutside(ras);
   const rooms: Room[] = [];
@@ -200,7 +191,6 @@ const bboxOf = (rects: Rect[]): Rect => {
   const xe = rects.map((q) => q.x + q.w), ye = rects.map((q) => q.y + q.h);
   return { x: Math.min(...xs), y: Math.min(...ys), w: Math.max(...xe) - Math.min(...xs), h: Math.max(...ye) - Math.min(...ys) };
 };
-/* мелкие «обрезки» поглощаются соседней большой зоной, а не живут отдельной комнатой */
 function absorbSlivers(rooms: Room[], minArea: number): Room[] {
   const big = rooms.filter((r) => areaOf(r) >= minArea);
   const small = rooms.filter((r) => areaOf(r) < minArea);
@@ -224,8 +214,8 @@ function absorbSlivers(rooms: Room[], minArea: number): Room[] {
 export function autoRooms(walls: Wall[], ceiling: number, minAreaM2 = 1.5): Room[] {
   const minArea = Math.max(300_000, minAreaM2 * 1_000_000);
   const passes: Room[] = [
-    ...detect(walls, ceiling, 50, 60, 60, minArea),
-    ...detect(walls, ceiling, 100, 90, 90, minArea),
+    ...detect(walls, ceiling, 50, minArea),
+    ...detect(walls, ceiling, 100, minArea),
   ];
   passes.sort((a, b) => areaOf(b) - areaOf(a));
   const merged: Room[] = [];
@@ -301,7 +291,7 @@ export function splitRoomsByWall(rooms: Room[], w: Wall): Room[] {
   return out;
 }
 export function roomAtPoint(walls: Wall[], x: number, y: number, ceiling: number, minAreaM2 = 0.3): Room | null {
-  const ras = buildRaster(sealGaps(walls), 50, 60, 60);
+  const ras = buildRaster(sealGaps(walls), 50);
   if (!ras) return null;
   const c = Math.floor((x - ras.minX) / ras.cell);
   const r = Math.floor((y - ras.minY) / ras.cell);

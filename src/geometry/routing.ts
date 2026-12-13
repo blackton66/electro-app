@@ -17,15 +17,8 @@ interface Mask { cols: number; rows: number; cell: number; minX: number; minY: n
 interface BoxRef { box: ElecPoint; node: number; pts: ElecPoint[]; children: number; parent: BoxRef | null; }
 interface Search { d: Float64Array; pv: Int32Array; }
 const PART_PENALTY = 400;
-const TURN = 300; // штраф за поворот: меньше углов при равной длине
+const TURN = 300;
 
-function segDist(w: { x1: number; y1: number; x2: number; y2: number }, x: number, y: number) {
-  const dx = w.x2 - w.x1, dy = w.y2 - w.y1;
-  const L2 = dx * dx + dy * dy;
-  if (L2 <= 0) return { d: Math.hypot(x - w.x1, y - w.y1), along: 0 };
-  const t = clamp(((x - w.x1) * dx + (y - w.y1) * dy) / L2, 0, 1);
-  return { d: Math.hypot(x - (w.x1 + dx * t), y - (w.y1 + dy * t)), along: t * Math.sqrt(L2) };
-}
 class Heap {
   private ids: number[] = []; private fs: number[] = [];
   get size() { return this.ids.length; }
@@ -66,20 +59,21 @@ function buildInsideMask(walls: Wall[], cell: number): Mask | null {
   const segs = walls.map((w) => ({ x1: w.x1, y1: w.y1, x2: w.x2, y2: w.y2, th: w.thickness }));
   const ends: { x: number; y: number; th: number; id: number }[] = [];
   walls.forEach((w, i) => { ends.push({ x: w.x1, y: w.y1, th: w.thickness, id: i }); ends.push({ x: w.x2, y: w.y2, th: w.thickness, id: i }); });
-  ends.forEach((e) => {
+  for (const e of ends) {
     let best: { x: number; y: number; d: number } | null = null;
-    walls.forEach((w2, j) => {
-      if (j === e.id) return;
+    for (let j = 0; j < walls.length; j++) {
+      if (j === e.id) continue;
+      const w2 = walls[j];
       const L = wallLen(w2);
-      if (L <= 0) return;
+      if (L <= 0) continue;
       const dx = w2.x2 - w2.x1, dy = w2.y2 - w2.y1;
       const t = clamp(((e.x - w2.x1) * dx + (e.y - w2.y1) * dy) / (L * L), 0, 1);
       const px = w2.x1 + dx * t, py = w2.y1 + dy * t;
       const d = Math.hypot(px - e.x, py - e.y);
       if (d >= 1 && d <= 400 && (!best || d < best.d)) best = { x: px, y: py, d };
-    });
+    }
     if (best) segs.push({ x1: e.x, y1: e.y, x2: best.x, y2: best.y, th: Math.max(e.th, 120) });
-  });
+  }
   const BS = 600;
   const bcols = Math.ceil((maxX - minX) / BS) + 1, brows = Math.ceil((maxY - minY) / BS) + 1;
   const buckets: number[][] = Array.from({ length: bcols * brows }, () => []);
@@ -157,6 +151,72 @@ export function buildRouting(data: PlanData): RoutingBuild {
     const n = Math.max(4, Math.ceil(Math.hypot(b.x - a.x, b.y - a.y) / 40));
     for (let i = 1; i < n; i++) { const t = i / n; if (!free(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t)) return false; }
     return true;
+  };
+  const clearSpan = (a: Pt, b: Pt, skipA: number, skipB: number) => {
+    const L = Math.hypot(b.x - a.x, b.y - a.y);
+    if (L < 1) return true;
+    const n = Math.max(4, Math.ceil(L / 40));
+    for (let i = 1; i < n; i++) {
+      const t = i / n, d = t * L;
+      if (d < skipA || L - d < skipB) continue;
+      if (!free(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t)) return false;
+    }
+    return true;
+  };
+  /* Запрет прохода сквозь тело несущей стены (с одной стороны на другую). */
+  const crossesBearing = (a: Pt, b: Pt) => {
+    for (const w of walls) {
+      if (w.type !== 'bearing') continue;
+      const dx = w.x2 - w.x1, dy = w.y2 - w.y1;
+      const L = Math.hypot(dx, dy) || 1;
+      const nx = -dy / L, ny = dx / L;
+      const sa = (a.x - w.x1) * nx + (a.y - w.y1) * ny;
+      const sb = (b.x - w.x1) * nx + (b.y - w.y1) * ny;
+      if (sa * sb >= 0) continue;
+      const t = sa / (sa - sb);
+      const ix = a.x + (b.x - a.x) * t, iy = a.y + (b.y - a.y) * t;
+      const along = ((ix - w.x1) * dx + (iy - w.y1) * dy) / L;
+      if (along < -w.thickness / 2 || along > L + w.thickness / 2) continue;
+      return true;
+    }
+    return false;
+  };
+  const straighten = (src: Pt[]): Pt[] => {
+    let p = clean(src);
+    let changed = true, guard = 0;
+    while (changed && guard++ < 80) {
+      changed = false;
+      for (let i = 1; i < p.length - 1; i++) {
+        const a = p[i - 1], b = p[i], c = p[i + 1];
+        const colX = Math.abs(a.x - b.x) < 1 && Math.abs(b.x - c.x) < 1;
+        const colY = Math.abs(a.y - b.y) < 1 && Math.abs(b.y - c.y) < 1;
+        if (colX || colY) { p.splice(i, 1); changed = true; break; }
+      }
+      if (changed) continue;
+      for (let i = 0; i < p.length - 2 && !changed; i++) {
+        for (let j = p.length - 1; j > i + 1; j--) {
+          const a = p[i], b = p[j];
+          if (Math.abs(a.x - b.x) > 1 && Math.abs(a.y - b.y) > 1) continue;
+          if (!clearSpan(a, b, 0, 0)) continue;
+          p.splice(i + 1, j - i - 1); changed = true; break;
+        }
+      }
+    }
+    return clean(p);
+  };
+  const directL = (f: Pt, t: Pt, skipF: number, skipT: number): Pt[] | null => {
+    if (crossesBearing(f, t)) return null;
+    const corners: Pt[] = [{ x: f.x, y: t.y }, { x: t.x, y: f.y }];
+    let best: Pt[] | null = null, bl = Infinity;
+    for (const c of corners) {
+      if (!free(c.x, c.y)) continue;
+      if (crossesBearing(f, c) || crossesBearing(c, t)) continue;
+      if (!clearSpan(f, c, skipF, 0) || !clearSpan(c, t, 0, skipT)) continue;
+      const pth = clean([{ x: f.x, y: f.y }, c, { x: t.x, y: t.y }]);
+      const L = pathLen(pth);
+      if (L < bl) { bl = L; best = pth; }
+    }
+    return best;
   };
 
   const gX0 = mask ? mask.minX : 0;
@@ -245,17 +305,17 @@ export function buildRouting(data: PlanData): RoutingBuild {
       const cands: Pt[] = horiz ? [{ x: p.x, y: w.y1 - off }, { x: p.x, y: w.y1 + off }] : vert ? [{ x: w.x1 - off, y: p.y }, { x: w.x1 + off, y: p.y }] : [];
       const room = rooms.find((r) => r.id === p.roomId);
       let bs = Infinity;
-      cands.forEach((q) => {
-        if (!free(q.x, q.y)) return;
+      for (const q of cands) {
+        if (!free(q.x, q.y)) continue;
         const inRoom = room ? roomContains(room, q.x, q.y) : false;
         const depth = free(q.x + (horiz ? 0 : (q.x - w.x1) * 2), q.y + (horiz ? (q.y - w.y1) * 2 : 0)) ? 0 : 1;
         const score = (inRoom ? 0 : 100) + depth * 10;
         if (score < bs) {
           bs = score; best = node(q.x, q.y); bestLane = -1;
           lanes.forEach((l, li) => { if (l.wallId === w.id && onLane(li, q)) bestLane = li; });
-          if (bestLane < 0) lanes.forEach((l, li) => { if (onLane(li, q)) bestLane = li; });
+          if (bestLane < 0) lanes.forEach((_l, li) => { if (onLane(li, q)) bestLane = li; });
         }
-      });
+      }
     }
     if (best === null) {
       let bd = Infinity;
@@ -274,6 +334,28 @@ export function buildRouting(data: PlanData): RoutingBuild {
   };
   for (const p of base) anchorOf(p);
 
+  /* Подход к точке на стене — только со стороны её комнаты (не сквозь несущую). */
+  const candsMap = new Map<string, number[]>();
+  const sideNodesOf = (p: ElecPoint): number[] => {
+    const out: number[] = [];
+    const a = anchors.get(p.id);
+    if (a !== undefined) out.push(a);
+    const w = p.wallId ? walls.find((q) => q.id === p.wallId) : undefined;
+    if (!w) return out;
+    const room = rooms.find((r) => r.id === p.roomId);
+    const horiz = Math.abs(w.y1 - w.y2) < 1, vert = Math.abs(w.x1 - w.x2) < 1;
+    const off = w.thickness / 2 + offset;
+    const cands: Pt[] = horiz ? [{ x: p.x, y: w.y1 - off }, { x: p.x, y: w.y1 + off }] : vert ? [{ x: w.x1 - off, y: p.y }, { x: w.x1 + off, y: p.y }] : [];
+    cands.forEach((q) => {
+      if (!free(q.x, q.y)) return;
+      if (room && !roomContains(room, q.x, q.y)) return;
+      const n = node(q.x, q.y);
+      if (!out.includes(n)) out.push(n);
+    });
+    return out;
+  };
+  for (const p of base) candsMap.set(p.id, sideNodesOf(p));
+
   for (const w of partWalls) {
     const horiz = Math.abs(w.y1 - w.y2) < 1, vert = Math.abs(w.x1 - w.x2) < 1;
     if (!horiz && !vert) continue;
@@ -284,7 +366,7 @@ export function buildRouting(data: PlanData): RoutingBuild {
     const alongs = new Set<number>();
     for (let t = a0; t <= a0 + L; t += 250) alongs.add(Math.round(t));
     alongs.add(Math.round(a0)); alongs.add(Math.round(a0 + L));
-    lanes.forEach((l, li) => { if (l.wallId !== w.id) return; for (let t = l.a; t <= l.b; t += 250) alongs.add(Math.round(t)); });
+    lanes.forEach((l) => { if (l.wallId !== w.id) return; for (let t = l.a; t <= l.b; t += 250) alongs.add(Math.round(t)); });
     anchors.forEach((ni) => {
       const n = nodes[ni];
       const t = horiz ? n.x : n.y;
@@ -301,7 +383,7 @@ export function buildRouting(data: PlanData): RoutingBuild {
   }
 
   const laneNodes: number[][] = lanes.map(() => []);
-  nodes.forEach((n, i) => lanes.forEach((l, li) => { if (onLane(li, n)) laneNodes[li].push(i); }));
+  nodes.forEach((n, i) => lanes.forEach((_l, li) => { if (onLane(li, n)) laneNodes[li].push(i); }));
   laneNodes.forEach((arr, li) => arr.sort((a, b) => (lanes[li].axis === 'h' ? nodes[a].x - nodes[b].x : nodes[a].y - nodes[b].y)));
   const adj: { to: number; w: number }[][] = nodes.map(() => []);
   const edgeSeen = new Set<string>();
@@ -316,7 +398,6 @@ export function buildRouting(data: PlanData): RoutingBuild {
   crossings.forEach((b) => addEdge(b.a, b.b, b.w));
   const dirOf = (a: number, b: number): 0 | 1 => (Math.abs(nodes[a].y - nodes[b].y) < 0.5 ? 0 : 1);
 
-  /* поиск с состоянием (узел + направление): поворот стоит TURN */
   const search = (src: number): Search => {
     const N3 = nodes.length * 3;
     const d = new Float64Array(N3).fill(Infinity);
@@ -339,6 +420,12 @@ export function buildRouting(data: PlanData): RoutingBuild {
     }
     return { d, pv };
   };
+  const searchCache = new Map<number, Search>();
+  const searchC = (s: number): Search => {
+    let r = searchCache.get(s);
+    if (!r) { r = search(s); searchCache.set(s, r); }
+    return r;
+  };
   const statePath = (res: Search, target: number): number[] => {
     let best = -1, bd = Infinity;
     for (let dd = 0; dd < 3; dd++) { const s = target * 3 + dd; if (res.d[s] < bd) { bd = res.d[s]; best = s; } }
@@ -356,8 +443,28 @@ export function buildRouting(data: PlanData): RoutingBuild {
   const shortest = (s: number, t: number): number[] | null => {
     if (s === t) return [s];
     if (!adj[s] || !adj[t]) return null;
-    const p = statePath(search(s), t);
+    const p = statePath(searchC(s), t);
     return p.length ? p : null;
+  };
+  const bestLanePath = (f: ElecPoint, t: ElecPoint): number[] | null => {
+    const A = candsMap.get(f.id) ?? (anchors.has(f.id) ? [anchors.get(f.id) as number] : []);
+    const B = candsMap.get(t.id) ?? (anchors.has(t.id) ? [anchors.get(t.id) as number] : []);
+    if (!A.length || !B.length) return null;
+    let best: number[] | null = null, bc = Infinity;
+    for (const a of A) {
+      if (!adj[a]) continue;
+      const res = searchC(a);
+      for (const b of B) {
+        if (!adj[b]) continue;
+        if (a === b) { if (bc > 0) { bc = 0; best = [a]; } continue; }
+        let d = Infinity;
+        for (let dd = 0; dd < 3; dd++) d = Math.min(d, res.d[b * 3 + dd]);
+        if (d >= bc) continue;
+        const seq = statePath(res, b);
+        if (seq.length) { bc = d; best = seq; }
+      }
+    }
+    return best;
   };
   const distCache = new Map<string, number>();
   const gDist = (a: number, b: number) => {
@@ -401,7 +508,7 @@ export function buildRouting(data: PlanData): RoutingBuild {
   };
   const corridorKey = (li: number) => (li >= 0 ? `${lanes[li].axis}|${Math.round(lanes[li].c / 25) * 25}` : 'none');
   const corridorNodes = new Map<string, number[]>();
-  lanes.forEach((l, li) => {
+  lanes.forEach((_l, li) => {
     const k = corridorKey(li);
     if (!corridorNodes.has(k)) corridorNodes.set(k, []);
     const arr = corridorNodes.get(k)!;
@@ -421,7 +528,7 @@ export function buildRouting(data: PlanData): RoutingBuild {
       switchId: '', switchPost: 0, key: 1, posts: 1, postKeys: [1], postKinds: ['junction'], postCircuits: [''],
       auto: true, wallId: '', along: 0,
     };
-    autoBoxes.push(box); byId.set(box.id, box); anchors.set(box.id, ni); usedNodes.add(ni);
+    autoBoxes.push(box); byId.set(box.id, box); anchors.set(box.id, ni); candsMap.set(box.id, [ni]); usedNodes.add(ni);
     return box;
   };
 
@@ -430,7 +537,7 @@ export function buildRouting(data: PlanData): RoutingBuild {
     if (!panel) { warnings.push(`Линия "${c.name}": щит не назначен или не найден.`); continue; }
     const panelAnchor = anchorOf(panel);
     if (panelAnchor === null) continue;
-    const tree = search(panelAnchor);
+    const tree = searchC(panelAnchor);
     const manualIn = new Set(manual.filter((l) => l.circuitId === c.id).map((l) => l.toId));
     const dev = base.filter((p) => inCircuit(p, c) && !manualIn.has(p.id) && p.kind !== 'panel');
     const myBoxes = base.filter((p) => p.kind === 'junction' && !p.auto && p.circuitId === c.id);
@@ -587,15 +694,22 @@ export function buildRouting(data: PlanData): RoutingBuild {
       if (dist(mp[mp.length - 1], t) > 1) mp = [...mp, { x: t.x, y: t.y }];
       plan = mp;
     } else {
-      const na = anchors.get(f.id) ?? anchorOf(f), nb = anchors.get(t.id) ?? anchorOf(t);
-      if (na === null || nb === null || na === undefined || nb === undefined) continue;
-      const ids = shortest(na, nb);
-      if (!ids) { warnings.push(`${f.name} → ${t.name}: нет прохода — несущую стену можно пройти только через дверь.`); continue; }
-      const onPath = allBoxes.find((j) => j.id !== f.id && j.id !== t.id && anchors.has(j.id) && ids.includes(anchors.get(j.id)!));
-      if (onPath) warnings.push(`${f.name} → ${t.name}: трасса идёт через ${onPath.name}. Переключите «Питание от» на неё — уйдёт дублирующий кабель.`);
+      const seq = bestLanePath(f, t);
       const pa: Pt | null = f.kind === 'junction' ? null : { x: f.x, y: f.y };
       const pb: Pt | null = t.kind === 'junction' ? null : { x: t.x, y: t.y };
-      plan = clean([...(pa ? [pa] : []), ...ids.map((i) => nodes[i]), ...(pb ? [pb] : [])]);
+      const lanePlan = seq && seq.length ? clean([...(pa ? [pa] : []), ...seq.map((i) => nodes[i]), ...(pb ? [pb] : [])]) : null;
+      const sameRoom = !f.roomId || !t.roomId || f.roomId === t.roomId;
+      const skipF = f.wallId ? 300 : 0;
+      const skipT = t.wallId ? 300 : 0;
+      const dir = sameRoom ? directL({ x: f.x, y: f.y }, { x: t.x, y: t.y }, skipF, skipT) : null;
+      if (lanePlan && dir) plan = pathLen(dir) < pathLen(lanePlan) ? dir : lanePlan;
+      else plan = lanePlan ?? dir;
+      if (!plan) { warnings.push(`${f.name} → ${t.name}: нет прохода — несущую стену можно пройти только через дверь.`); continue; }
+      if (seq) {
+        const onPath = allBoxes.find((j) => j.id !== f.id && j.id !== t.id && anchors.has(j.id) && seq.includes(anchors.get(j.id)!));
+        if (onPath && plan === lanePlan) warnings.push(`${f.name} → ${t.name}: трасса идёт через ${onPath.name}. Переключите «Питание от» на неё — уйдёт дублирующий кабель.`);
+      }
+      plan = straighten(plan);
     }
     if (!plan || plan.length < 2) continue;
     const dFrom = Math.max(0, heightOf(f) - f.heightMm);

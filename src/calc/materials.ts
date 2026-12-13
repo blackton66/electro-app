@@ -11,14 +11,11 @@ export function buildMaterials(data: PlanData, calcs: CircuitCalc[]): MaterialRo
   const cnt = countAll(data, calcs);
   add('Коробка распределительная (авто)', 'шт', data.points.filter((b) => b.kind === 'junction' && b.auto).length);
   add('Коробка распределительная (ручная)', 'шт', data.points.filter((b) => b.kind === 'junction' && !b.auto).length);
-  // сварка вместо клемм: 1 сварка = 1 колпачок
   add('Колпачок защитный (СК)', 'шт', cnt.welds);
   add('Подрозетник (лунка)', 'шт', cnt.holes);
   const frames = new Map<number, number>();
   const swm = new Map<number, number>();
   data.points.forEach((p) => {
-    if (p.kind === 'light') add('Вывод светильника', 'шт', 1);
-    if (p.kind === 'bra') add('Вывод бра', 'шт', blockPosts(p));
     if (isBlockKind(p.kind) || blockKinds(p).some(isBlockKind)) {
       const n = blockPosts(p);
       frames.set(n, (frames.get(n) ?? 0) + 1);

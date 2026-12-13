@@ -10,20 +10,21 @@ export interface EstimateConfig {
   hidden: string[];
   custom: EstimateRow[];
   extraMaterials: string[];
+  renames: Record<string, string>;
   markupPercent: number;
   laborK: number;
   vatPercent: number;
   roundQty: number;
 }
 export const DEFAULT_ESTIMATE_CONFIG: EstimateConfig = {
-  prices: {}, workPrices: {}, buy: {}, workBuy: {}, hidden: [], custom: [], extraMaterials: [],
+  prices: {}, workPrices: {}, buy: {}, workBuy: {}, hidden: [], custom: [], extraMaterials: [], renames: {},
   markupPercent: 0, laborK: 1, vatPercent: 0, roundQty: 0,
 };
 const KEY = 'electrocalc.estimate.global.v1';
 function load(): EstimateConfig {
   try {
     const raw = JSON.parse(localStorage.getItem(KEY) || '{}') as Partial<EstimateConfig>;
-    return { ...DEFAULT_ESTIMATE_CONFIG, ...raw, prices: { ...(raw.prices ?? {}) }, workPrices: { ...(raw.workPrices ?? {}) }, buy: { ...(raw.buy ?? {}) }, workBuy: { ...(raw.workBuy ?? {}) }, hidden: [...(raw.hidden ?? [])], custom: [...(raw.custom ?? [])], extraMaterials: [...(raw.extraMaterials ?? [])] };
+    return { ...DEFAULT_ESTIMATE_CONFIG, ...raw, prices: { ...(raw.prices ?? {}) }, workPrices: { ...(raw.workPrices ?? {}) }, buy: { ...(raw.buy ?? {}) }, workBuy: { ...(raw.workBuy ?? {}) }, hidden: [...(raw.hidden ?? [])], custom: [...(raw.custom ?? [])], extraMaterials: [...(raw.extraMaterials ?? [])], renames: { ...(raw.renames ?? {}) } };
   } catch { return { ...DEFAULT_ESTIMATE_CONFIG }; }
 }
 const persist = (c: EstimateConfig) => { try { localStorage.setItem(KEY, JSON.stringify(c)); } catch { /* quota */ } };
@@ -33,6 +34,7 @@ interface CfgState {
   patch: (p: Partial<EstimateConfig>) => void;
   setPrice: (name: string, v: number | null) => void;
   setWorkPrice: (code: string, v: number | null) => void;
+  setRename: (key: string, name: string | null) => void;
   addMaterial: (name: string) => void;
   removeMaterial: (name: string) => void;
   addCustom: (r: EstimateRow) => void;
@@ -56,6 +58,11 @@ export const useEstimateConfig = create<CfgState>((set, get) => ({
     if (v === null) delete workPrices[code]; else workPrices[code] = v;
     get().patch({ workPrices });
   },
+  setRename: (key, name) => {
+    const renames = { ...get().cfg.renames };
+    if (name === null || name.trim() === '') delete renames[key]; else renames[key] = name;
+    get().patch({ renames });
+  },
   addMaterial: (name) => {
     const n = name.trim();
     if (!n) return;
@@ -76,7 +83,7 @@ export const useEstimateConfig = create<CfgState>((set, get) => ({
     const h = get().cfg.hidden;
     get().patch({ hidden: h.includes(key) ? h.filter((k) => k !== key) : [...h, key] });
   },
-  replace: (c) => { const n = { ...DEFAULT_ESTIMATE_CONFIG, ...c }; persist(n); set({ cfg: n }); },
+  replace: (c) => { const n = { ...DEFAULT_ESTIMATE_CONFIG, ...c, renames: { ...(c.renames ?? {}) } }; persist(n); set({ cfg: n }); },
   resetAll: () => { persist(DEFAULT_ESTIMATE_CONFIG); set({ cfg: { ...DEFAULT_ESTIMATE_CONFIG } }); },
   resetCoefs: () => get().patch({ markupPercent: 0, laborK: 1, vatPercent: 0, roundQty: 0 }),
 }));
@@ -103,6 +110,7 @@ export function resolveEstimate(local: Estimate | undefined, cfg: EstimateConfig
   const workBuySrc: Record<string, Src> = {};
   Object.keys(workBuy).forEach((k) => { workBuySrc[k] = L.workBuy?.[k] !== undefined ? 'local' : 'global'; });
   const hidden = Array.from(new Set([...(cfg.hidden ?? []), ...(L.hidden ?? [])]));
+  const renames = { ...(cfg.renames ?? {}), ...(L.renames ?? {}) };
   const coef = (lv: number | undefined, gv: number, dv: number): { v: number; s: Src } =>
     lv !== undefined ? { v: lv, s: 'local' } : gv !== dv ? { v: gv, s: 'global' } : { v: gv, s: 'default' };
   const mk = coef(L.markupPercent, cfg.markupPercent, 0);
@@ -110,7 +118,7 @@ export function resolveEstimate(local: Estimate | undefined, cfg: EstimateConfig
   const vt = coef(L.vatPercent, cfg.vatPercent, 0);
   const rq = coef(L.roundQty, cfg.roundQty, 0);
   return {
-    prices, workPrices, buy, workBuy, hidden,
+    prices, workPrices, buy, workBuy, hidden, renames,
     globalCustom: cfg.custom ?? [], localCustom: L.custom ?? [],
     markupPercent: mk.v, laborK: lk.v, vatPercent: vt.v, roundQty: rq.v,
     priceSrc, workPriceSrc, buySrc, workBuySrc,

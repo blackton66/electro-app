@@ -32,6 +32,7 @@ export interface Estimate {
   workBuy?: Record<string, number>;
   hidden?: string[];
   custom?: EstimateRow[];
+  renames?: Record<string, string>;
   markupPercent?: number;
   laborK?: number;
   vatPercent?: number;
@@ -43,11 +44,17 @@ export interface ProjectSettings {
   warnTransit?: boolean; snapCenter?: boolean;
 }
 export type PanelDeviceKind = 'main' | 'breaker' | 'rcd' | 'diff' | 'spd' | 'relay' | 'meter' | 'terminal' | 'space';
-export interface PanelDevice { id: string; kind: PanelDeviceKind; tag: string; name: string; label: string; modules: number; amps: number; poles: number; ma: number; circuitId: string; groupId: string; note: string; icon: string; }
+export interface PanelDevice {
+  id: string; kind: PanelDeviceKind; tag: string; name: string; label: string;
+  modules: number; amps: number; poles: number; ma: number;
+  circuitId: string; groupId: string; note: string; icon: string;
+  manualAmps?: boolean; managed?: boolean;
+}
 export interface PanelRail { id: string; name: string; devices: PanelDevice[]; }
 export interface PanelConfig {
   rowModules: number; rails: PanelRail[]; mainA: number; mainManual: boolean;
   labelW: number; labelH: number; labelFont: number; labelCable: boolean; labelLoad: boolean; updatedAt: number;
+  autoSync?: boolean; sig?: string; syncedAt?: number;
 }
 export interface PlanData {
   walls: Wall[]; openings: Opening[]; rooms: Room[]; points: ElecPoint[]; circuits: Circuit[]; links: Link[];

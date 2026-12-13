@@ -3,6 +3,10 @@ import { clamp, dist, resizeKeys } from '../model/helpers';
 
 export const wallLen = (w: Wall) => Math.hypot(w.x2 - w.x1, w.y2 - w.y1);
 export const wallAngle = (w: Wall) => (Math.atan2(w.y2 - w.y1, w.x2 - w.x1) * 180) / Math.PI;
+export const wallAngleDeg = (w: Wall) => {
+  const a = wallAngle(w);
+  return Math.round(a * 10) / 10;
+};
 export function pointOnWallW(w: Wall, along: number): Pt {
   const L = wallLen(w);
   const t = L > 0 ? clamp(along, 0, L) / L : 0;
@@ -52,12 +56,58 @@ export function movePointSmart(points: ElecPoint[], walls: Wall[], id: string, x
   });
 }
 
-/* ЖЁСТКАЯ СВАРКА СЕН.
-   1) коллинеарные стены выравниваются по оси самой длинной стены группы;
-   2) концы вертикальных стен дотягиваются до оси горизонтальной (угол и Т-стык),
-      концы горизонтальных — до оси вертикальной. Координата берётся у ПЕРПЕНДИКУЛЯРНОЙ
-      стены, поэтому длинная линия не «уезжает»;
-   3) микрощели между коллинеарными стенами встык закрываются. */
+/* Половина толщины стены, в которую упирается конец данной стены (для внутреннего просвета). */
+export function endAllowance(walls: Wall[], x: number, y: number, ignoreId?: string): number {
+  let best = 0, bd = Infinity;
+  for (const w of walls) {
+    if (w.id === ignoreId) continue;
+    const along = projectOnWall(w, x, y);
+    const pt = pointOnWallW(w, along);
+    const d = Math.hypot(pt.x - x, pt.y - y);
+    const tol = Math.max(60, w.thickness);
+    if (d <= tol && d < bd) { bd = d; best = w.thickness / 2; }
+  }
+  return best;
+}
+/* Внутренний просвет стены = длина по осям минус половины толщин стен на обоих концах. */
+export function innerSpan(walls: Wall[], w: Wall): number {
+  const a = endAllowance(walls, w.x1, w.y1, w.id);
+  const b = endAllowance(walls, w.x2, w.y2, w.id);
+  return Math.max(0, wallLen(w) - a - b);
+}
+export function setWallAxisLen(walls: Wall[], id: string, len: number): Wall[] {
+  return walls.map((w) => {
+    if (w.id !== id) return w;
+    const L = wallLen(w) || 1;
+    const ux = (w.x2 - w.x1) / L, uy = (w.y2 - w.y1) / L;
+    const nl = Math.max(20, len);
+    return { ...w, x2: Math.round(w.x1 + ux * nl), y2: Math.round(w.y1 + uy * nl) };
+  });
+}
+export function setWallInnerLen(walls: Wall[], id: string, inner: number): Wall[] {
+  const w = walls.find((q) => q.id === id);
+  if (!w) return walls;
+  const a = endAllowance(walls, w.x1, w.y1, id);
+  const b = endAllowance(walls, w.x2, w.y2, id);
+  return setWallAxisLen(walls, id, Math.max(20, inner + a + b));
+}
+export function setWallAngleDeg(walls: Wall[], id: string, deg: number): Wall[] {
+  return walls.map((w) => {
+    if (w.id !== id) return w;
+    const L = wallLen(w) || 1;
+    const a = (deg * Math.PI) / 180;
+    return { ...w, x2: Math.round(w.x1 + Math.cos(a) * L), y2: Math.round(w.y1 + Math.sin(a) * L) };
+  });
+}
+export function setWallStart(walls: Wall[], id: string, x: number, y: number): Wall[] {
+  return walls.map((w) => {
+    if (w.id !== id) return w;
+    const dx = w.x2 - w.x1, dy = w.y2 - w.y1;
+    return { ...w, x1: Math.round(x), y1: Math.round(y), x2: Math.round(x + dx), y2: Math.round(y + dy) };
+  });
+}
+
+/* ЖЁСТКАЯ СВАРКА СЕН. */
 export function weldWalls(walls: Wall[], tol = 40): Wall[] {
   const ws: Wall[] = walls.map((w) => ({
     ...w,

@@ -1,8 +1,9 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import type { Estimate, EstimateRow, Link, PlanData, RouteSegment } from '../model/types';
 import { BREAKER_OPTIONS, circuitInfo } from '../model/constants';
 import { newId } from '../model/helpers';
-import { calcAll } from '../calc/electric';
+import { calcAll, chaseTotals, pointDrops } from '../calc/electric';
+import { deviceRating, displayName, panelSig, syncPanel, visibleDevices } from '../calc/panel';
 import { buildEstimate, countAll, ESTIMATE_TEMPLATES, roundUp, type Src } from '../calc/prices';
 import { computeCableDraw } from '../geometry/cables';
 import { resolveEstimate, useEstimateConfig } from '../state/estimateStore';
@@ -23,6 +24,7 @@ const isTransit = (w: string) => w.includes('трасса идёт через');
 const statBox: React.CSSProperties = { background: '#fff', border: '1px solid #d5dde6', borderRadius: 8, padding: '10px 14px', display: 'flex', flexDirection: 'column', gap: 2, minWidth: 130 };
 const statNum: React.CSSProperties = { fontSize: 22, fontWeight: 700, color: '#c2622c', fontVariantNumeric: 'tabular-nums' };
 const inp: React.CSSProperties = { width: 96, padding: '3px 6px', fontSize: 13 };
+const nameInp: React.CSSProperties = { width: '100%', minWidth: 200, padding: '3px 6px', fontSize: 13 };
 const tagStyle: React.CSSProperties = { border: '1px solid #333', padding: '3px 8px', fontSize: 12, fontFamily: 'monospace', background: '#fff' };
 const srcLabel = (s: Src | 'calc') => (s === 'local' ? 'заказ' : s === 'global' ? 'общая' : s === 'calc' ? 'расчёт' : 'встроен.');
 const chip = (s: Src | 'calc'): React.CSSProperties => ({
@@ -31,6 +33,8 @@ const chip = (s: Src | 'calc'): React.CSSProperties => ({
   color: s === 'local' ? '#1f6fb2' : s === 'global' ? '#c2622c' : '#8a94a0',
 });
 const CALC_PRINT = '@media print { .calc-body .no-print, .topbar { display:none !important; } .calc-body{overflow:visible !important;} }';
+
+interface ShieldRow { key: string; tag: string; name: string; cable: string; breaker: string; rcd: string; modules: number; }
 
 export default function Calc({ data, onBack }: { data: PlanData; onBack: () => void }) {
   const updateCurrent = useAppStore((s) => s.updateCurrent);
@@ -43,6 +47,14 @@ export default function Calc({ data, onBack }: { data: PlanData; onBack: () => v
 
   const calcs = useMemo(() => calcAll(data), [data]);
   const cnt = useMemo(() => countAll(data, calcs), [data, calcs]);
+  const drops = useMemo(() => pointDrops(data), [data]);
+  const chase = useMemo(() => chaseTotals(data), [data]);
+  const cableBySec = useMemo(() => {
+    const m = new Map<string, number>();
+    calcs.forEach((c) => { if (c.meters > 0) m.set(c.cable, (m.get(c.cable) ?? 0) + c.meters); });
+    return [...m.entries()].sort((a, b) => a[0].localeCompare(b[0], 'ru'));
+  }, [calcs]);
+  const cableTotal = cableBySec.reduce((s, [, v]) => s + v, 0);
   const local: Estimate = data.estimate ?? {};
   const eff = useMemo(() => resolveEstimate(local, cfg), [local, cfg]);
   const est = useMemo(() => buildEstimate(data, calcs, eff), [data, calcs, eff]);
@@ -52,6 +64,46 @@ export default function Calc({ data, onBack }: { data: PlanData; onBack: () => v
   const bundles = computeCableDraw(segs, 60).bundles;
   const boxes = data.points.filter((x) => x.kind === 'junction');
 
+  useEffect(() => {
+    if (!data.panel || data.panel.autoSync === false) return;
+    const sig = panelSig(data, calcs);
+    if (data.panel.sig === sig) return;
+    updateCurrent((p) => (p.data.panel ? { ...p, data: { ...p.data, panel: syncPanel(p.data, calcAll(p.data), p.data.panel) } } : p));
+  }, [data, calcs, updateCurrent]);
+
+  const panelDevices = useMemo(() => (data.panel ? visibleDevices(data.panel) : []), [data.panel]);
+  const usePanel = panelDevices.length > 0;
+  const panelLines = calcs.filter((c) => c.circuit.type !== 'weak' || c.meters > 0);
+  const mainA = nextBreaker(Math.ceil(calcs.reduce((s, c) => s + c.currentA, 0) * 0.8));
+  const shieldRows: ShieldRow[] = usePanel
+    ? panelDevices.filter((d) => d.kind !== 'space').map((d) => {
+      const c = calcs.find((x) => x.circuit.id === d.circuitId);
+      const grp = d.groupId ? panelDevices.find((g) => g.id === d.groupId) : undefined;
+      return {
+        key: d.id,
+        tag: d.tag || d.name,
+        name: displayName(d),
+        cable: c?.cable ?? (d.note || '—'),
+        breaker: deviceRating(d),
+        rcd: (d.kind === 'rcd' || d.kind === 'diff') ? `${d.amps} А, ${d.ma} мА` : grp ? `${grp.amps} А, ${grp.ma} мА` : '—',
+        modules: d.modules,
+      };
+    })
+    : [
+      { key: 'va', tag: 'VA1', name: 'Ввод', cable: '—', breaker: `${mainA} А, 2P`, rcd: '—', modules: 2 },
+      ...panelLines.map((c, i) => ({
+        key: c.circuit.id,
+        tag: `QF${i + 1}${c.rcd ? ` + WD${i + 1}` : ''}`,
+        name: c.circuit.name,
+        cable: c.cable,
+        breaker: `${c.breaker} А, 1P`,
+        rcd: c.rcd ? `${nextBreaker(c.breaker)} А, ${c.rcdMa} мА` : '—',
+        modules: 1 + (c.rcd ? 2 : 0),
+      })),
+    ];
+  const modules = shieldRows.reduce((s, r) => s + r.modules, 0);
+  const enclosure = [12, 18, 24, 36, 54, 72].find((m) => m >= modules + 4) ?? 72;
+
   const setEst = (patch: Partial<Estimate>) =>
     updateCurrent((p) => ({ ...p, data: { ...p.data, estimate: { ...(p.data.estimate ?? {}), ...patch } } }));
   const setKey = (field: 'prices' | 'workPrices' | 'buy' | 'workBuy', key: string, v: number) =>
@@ -60,6 +112,16 @@ export default function Calc({ data, onBack }: { data: PlanData; onBack: () => v
     const m = { ...(local[field] ?? {}) };
     delete m[key];
     setEst({ [field]: m } as Partial<Estimate>);
+  };
+  const setRenameLocal = (key: string, name: string) => {
+    const r = { ...(local.renames ?? {}) };
+    if (name.trim() === '') delete r[key]; else r[key] = name;
+    setEst({ renames: r });
+  };
+  const resetRenameLocal = (key: string) => {
+    const r = { ...(local.renames ?? {}) };
+    delete r[key];
+    setEst({ renames: r });
   };
   const hideLocal = (key: string) => setEst({ hidden: [...new Set([...(local.hidden ?? []), key])] });
   const unhideLocal = (key: string) => setEst({ hidden: (local.hidden ?? []).filter((k) => k !== key) });
@@ -75,11 +137,10 @@ export default function Calc({ data, onBack }: { data: PlanData; onBack: () => v
   const resetLocalAll = () => {
     if (confirm('Сбросить все правки сметы этого заказа к общим настройкам?')) updateCurrent((p) => ({ ...p, data: { ...p.data, estimate: {} } }));
   };
-
   const localOverrideCount =
     Object.keys(local.prices ?? {}).length + Object.keys(local.workPrices ?? {}).length +
     Object.keys(local.buy ?? {}).length + Object.keys(local.workBuy ?? {}).length +
-    (local.custom?.length ?? 0) + (local.hidden?.length ?? 0) +
+    (local.custom?.length ?? 0) + (local.hidden?.length ?? 0) + Object.keys(local.renames ?? {}).length +
     ['markupPercent', 'laborK', 'vatPercent', 'roundQty'].filter((k) => (local as Record<string, unknown>)[k] !== undefined).length;
   const hiddenLocal = (local.hidden ?? []).filter((k) => !(cfg.hidden ?? []).includes(k));
   const hiddenGlobalCount = (local.hidden ?? []).length - hiddenLocal.length;
@@ -87,6 +148,7 @@ export default function Calc({ data, onBack }: { data: PlanData; onBack: () => v
   const warns = [...(data.routing?.warnings ?? [])].filter((w) => data.settings.warnTransit === true || !isTransit(w));
   if (!data.routing && data.circuits.length) warns.push('Трассы не рассчитаны — нажмите «Рассчитать трассы».');
   if (!data.circuits.length) warns.push('В проекте нет линий.');
+  if (chase.unassignedPoints > 0) warns.push(`Точек без линии: ${chase.unassignedPoints} — их штробы ${(chase.unassignedChaseMm / 1000).toFixed(1)} м учтены в «штробы всего», но не в кабеле линий. Назначьте линию точкам.`);
   calcs.forEach((c) => {
     if (c.breakerManual && c.breaker > c.allowA) warns.push(`Линия "${c.circuit.name}": автомат ${c.breaker} А выше допустимого (${c.allowA} А).`);
     if (c.overload) warns.push(`Линия "${c.circuit.name}": ток ${c.currentA.toFixed(1)} А выше допуска кабеля (${c.allowA} А).`);
@@ -96,11 +158,7 @@ export default function Calc({ data, onBack }: { data: PlanData; onBack: () => v
   const circOf = (id: string) => data.circuits.find((c) => c.id === id)?.name ?? 'без линии';
   const totalPlan = calcs.reduce((s, c) => s + c.planMeters, 0);
   const totalDrop = calcs.reduce((s, c) => s + c.dropMeters, 0);
-  const panelLines = calcs.filter((c) => c.circuit.type !== 'weak' || c.meters > 0);
-  const mainA = nextBreaker(Math.ceil(calcs.reduce((s, c) => s + c.currentA, 0) * 0.8));
-  const modules = 2 + panelLines.reduce((s, c) => s + 1 + (c.rcd ? 2 : 0), 0);
-  const enclosure = [12, 18, 24, 36, 54].find((m) => m >= modules + 4) ?? 72;
-
+  const totalComm = calcs.reduce((s, c) => s + c.commutationMeters, 0);
   const project = current?.name ?? 'Проект';
   const address = current?.address ?? '';
   const tgLines: EstimateLine[] = lines.map((l) => ({ section: l.section === 'mat' ? 'Материал' : 'Работа', name: l.name, unit: l.unit, qty: l.qty, price: l.price, sum: l.sum }));
@@ -116,14 +174,20 @@ export default function Calc({ data, onBack }: { data: PlanData; onBack: () => v
     ['ИТОГО', 'Всего', '', '', '', '', Math.round(totals.total), ''],
   ]), 'text/csv;charset=utf-8');
   const exportPanel = () => saveFile('panel.csv', csv([
-    ['Обозначение', 'Линия', 'Кабель', 'Автомат', 'УЗО', 'Модули'],
-    ['VA1', 'Ввод', '—', `${mainA} А, 2P`, '—', 2],
-    ...panelLines.map((c, i) => [
-      `QF${i + 1}${c.rcd ? ` + WD${i + 1}` : ''}`, c.circuit.name, c.cable, `${c.breaker} А, 1P`,
-      c.rcd ? `${nextBreaker(c.breaker)} А, ${c.rcdMa} мА` : '—', 1 + (c.rcd ? 2 : 0),
-    ]),
+    ['Обозначение', 'Устройство', 'Кабель', 'Номинал', 'УЗО', 'Модули'],
+    ...shieldRows.map((r) => [r.tag, r.name, r.cable, r.breaker, r.rcd, r.modules]),
     ['Итого модулей', '', '', '', '', modules],
     ['Корпус', `${enclosure} мод.`, '', '', '', ''],
+  ]), 'text/csv;charset=utf-8');
+  const exportDrops = () => saveFile('drops.csv', csv([
+    ['Точка', 'Тип', 'Комната', 'Потолок, мм', 'Высота, мм', 'Постов выкл.', 'Клавиш', 'Жил', 'Кабелей', 'Штроба, м', 'Кабель, м', 'Линия'],
+    ...drops.map((r) => [r.point.name, r.point.kind, r.roomName, r.ceilingMm, r.heightMm, r.posts, r.keys, r.cores, r.cables, (r.chaseMm / 1000).toFixed(2), (r.cableMm / 1000).toFixed(2), r.circuitName || '—']),
+    ['ИТОГО', '', '', '', '', '', '', '', '', (chase.chaseMm / 1000).toFixed(2), (chase.cableMm / 1000).toFixed(2), ''],
+  ]), 'text/csv;charset=utf-8');
+  const exportCable = () => saveFile('cable.csv', csv([
+    ['Сечение / марка', 'Суммарно, м'],
+    ...cableBySec.map(([k, v]) => [k, v]),
+    ['ИТОГО', cableTotal],
   ]), 'text/csv;charset=utf-8');
 
   const doTg = async (withFile: boolean) => {
@@ -165,9 +229,21 @@ export default function Calc({ data, onBack }: { data: PlanData; onBack: () => v
         const rawKey = l.key.slice(2);
         const priceField = section === 'mat' ? 'prices' : 'workPrices';
         const buyField = section === 'mat' ? 'buy' : 'workBuy';
+        const localRename = (local.renames ?? {})[l.key];
         return (
           <tr key={l.key}>
-            <td>{l.name}<span style={chip(l.priceSrc)}>{srcLabel(l.priceSrc)}</span></td>
+            <td>
+              <input
+                style={nameInp}
+                value={localRename ?? l.name}
+                placeholder={l.baseName}
+                title="Своё название в этом заказе (привязка сохраняется)"
+                onChange={(e) => setRenameLocal(l.key, e.target.value)}
+              />
+              <span style={chip(l.priceSrc)}>{srcLabel(l.priceSrc)}</span>
+              {l.renamed && localRename === undefined && <span style={chip('global')}>общее имя</span>}
+              {localRename !== undefined && <button className="btn mini" title="Вернуть имя" onClick={() => resetRenameLocal(l.key)}>↺ имя</button>}
+            </td>
             <td>{l.unit}</td>
             <td className="muted">{l.calcQty}</td>
             <td>
@@ -188,7 +264,7 @@ export default function Calc({ data, onBack }: { data: PlanData; onBack: () => v
           <td>
             {l.globalRow
               ? <>{l.name}<span style={chip('global')}>общая строка</span></>
-              : <input style={{ width: '100%', minWidth: 200 }} value={l.name} onChange={(e) => patchCustom(l.rowId!, { name: e.target.value })} />}
+              : <input style={nameInp} value={l.name} onChange={(e) => patchCustom(l.rowId!, { name: e.target.value })} />}
           </td>
           <td>{l.globalRow ? l.unit : <input style={{ width: 70 }} value={l.unit} onChange={(e) => patchCustom(l.rowId!, { unit: e.target.value })} />}</td>
           <td className="muted small">{l.globalRow ? 'общая' : 'заказ'}</td>
@@ -214,6 +290,8 @@ export default function Calc({ data, onBack }: { data: PlanData; onBack: () => v
         <div className="spacer" />
         <button className="btn" onClick={() => setGlobalOpen(true)}>Общие настройки сметы</button>
         <button className="btn" onClick={exportPanel}>CSV: щит</button>
+        <button className="btn" onClick={exportCable}>CSV: кабель</button>
+        <button className="btn" onClick={exportDrops}>CSV: опуски</button>
         <button className="btn" onClick={exportEstimate}>CSV: смета</button>
         <button className="btn" onClick={() => saveFile(`Смета — ${project}.html`, html, 'text/html;charset=utf-8')}>HTML</button>
         <button className="btn primary" onClick={() => window.print()}>Печать</button>
@@ -221,7 +299,10 @@ export default function Calc({ data, onBack }: { data: PlanData; onBack: () => v
       <div className="calc-body">
         <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', marginBottom: 14 }}>
           <div style={statBox}><b style={statNum}>{totalPlan}</b><span className="muted small">м по плану</span></div>
-          <div style={statBox}><b style={statNum}>{totalDrop}</b><span className="muted small">м опусков</span></div>
+          <div style={statBox}><b style={statNum}>{totalDrop}</b><span className="muted small">м кабеля в опусках</span></div>
+          <div style={statBox}><b style={statNum}>{totalComm}</b><span className="muted small">м коммутации</span></div>
+          <div style={statBox}><b style={statNum}>{cableTotal}</b><span className="muted small">м кабеля всего</span></div>
+          <div style={statBox}><b style={statNum}>{(chase.chaseMm / 1000).toFixed(1)}</b><span className="muted small">м штроб (все точки)</span></div>
           <div style={statBox}><b style={statNum}>{cnt.welds}</b><span className="muted small">сварок = колпачков</span></div>
           <div style={statBox}><b style={statNum}>{money(totals.mat)}</b><span className="muted small">₽ материалы</span></div>
           <div style={statBox}><b style={statNum}>{money(totals.work)}</b><span className="muted small">₽ работы</span></div>
@@ -236,6 +317,65 @@ export default function Calc({ data, onBack }: { data: PlanData; onBack: () => v
           </div>
         )}
 
+        <div className="card">
+          <div className="row-between">
+            <h2>Кабель по сечениям — суммарно</h2>
+            <div className="actions no-print"><button className="btn" onClick={exportCable}>CSV: кабель</button></div>
+          </div>
+          <div className="muted small" style={{ marginBottom: 8 }}>Суммарная длина всех проводов по каждому сечению/марке (план + опуски + перемычки + коммутация, с запасом).</div>
+          <div style={{ overflowX: 'auto' }}>
+            <table className="table">
+              <thead><tr><th>Сечение / марка</th><th>Суммарно, м</th></tr></thead>
+              <tbody>
+                {cableBySec.map(([k, v]) => (
+                  <tr key={k}><td><b>{k}</b></td><td className="num">{v}</td></tr>
+                ))}
+                <tr style={{ background: '#f4efe4' }}><td><b>ИТОГО кабеля</b></td><td className="num"><b>{cableTotal}</b></td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <div className="card">
+          <div className="row-between">
+            <h2>Опуски и штробы по точкам</h2>
+            <div className="actions no-print"><button className="btn" onClick={exportDrops}>CSV: опуски</button></div>
+          </div>
+          <div className="muted small" style={{ marginBottom: 8 }}>
+            Штроба — один спуск от потолка до высоты точки. Кабелей в штробе: у выключателей жил = 1 (фаза) + сумма клавиш, кабелей = ceil(жил / 3);
+            у розеток и света — 1 кабель; у щита — по кабелю на каждую отходящую линию. Коммутация в коробке, обратный подъём не считается.
+          </div>
+          <div style={{ overflowX: 'auto' }}>
+            <table className="table">
+              <thead><tr><th>Точка</th><th>Тип</th><th>Комната</th><th>Потолок, мм</th><th>Высота, мм</th><th>Постов выкл.</th><th>Клавиш</th><th>Жил</th><th>Кабелей</th><th>Штроба, м</th><th>Кабель, м</th><th>Линия</th></tr></thead>
+              <tbody>
+                {drops.map((r) => (
+                  <tr key={r.point.id} style={!r.assigned && r.chaseMm > 0 ? { background: 'rgba(217,154,43,.10)' } : undefined}>
+                    <td><b>{r.point.name}</b></td>
+                    <td>{r.point.kind}</td>
+                    <td>{r.roomName}</td>
+                    <td className="num">{r.ceilingMm}</td>
+                    <td className="num">{r.heightMm}</td>
+                    <td className="num">{r.posts || '—'}</td>
+                    <td className="num">{r.keys || '—'}</td>
+                    <td className="num">{r.cores || '—'}</td>
+                    <td className="num"><b>{r.cables || '—'}</b></td>
+                    <td className="num">{(r.chaseMm / 1000).toFixed(2)}</td>
+                    <td className="num"><b>{(r.cableMm / 1000).toFixed(2)}</b></td>
+                    <td>{r.circuitName || <span className="warn-text">без линии</span>}</td>
+                  </tr>
+                ))}
+                <tr>
+                  <td colSpan={9}><b>ИТОГО</b></td>
+                  <td className="num"><b>{(chase.chaseMm / 1000).toFixed(2)}</b></td>
+                  <td className="num"><b>{(chase.cableMm / 1000).toFixed(2)}</b></td>
+                  <td>без линии: {(chase.unassignedChaseMm / 1000).toFixed(2)} м штроб</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+
         <div className="card no-print">
           <div className="row-between">
             <h2>Коэффициенты этого заказа</h2>
@@ -244,7 +384,7 @@ export default function Calc({ data, onBack }: { data: PlanData; onBack: () => v
               <button className="btn danger" onClick={resetLocalAll} disabled={localOverrideCount === 0}>Сбросить правки заказа</button>
             </div>
           </div>
-          <div className="muted small" style={{ marginBottom: 10 }}>Пустое поле — берётся общее значение. Введённое действует только в этом заказе.</div>
+          <div className="muted small" style={{ marginBottom: 10 }}>Пустое поле — берётся общее значение. Введённое действует только в этом заказе. Названия позиций тоже можно переопределить здесь.</div>
           <div className="form-row">
             <label>Наценка, % <span style={chip(eff.coefSrc.markup)}>{srcLabel(eff.coefSrc.markup)}</span>
               <input type="number" step="1" value={local.markupPercent ?? ''} placeholder={String(cfg.markupPercent)}
@@ -331,19 +471,21 @@ export default function Calc({ data, onBack }: { data: PlanData; onBack: () => v
 
         <div className="card">
           <h2>Щит: спецификация и маркировка</h2>
+          <div className="muted small" style={{ marginBottom: 8 }}>
+            {usePanel ? 'Данные из конструктора щита — как расставлено на вкладке «Щит». УЗО без подключённых автоматов скрыты.' : 'Конструктор щита ещё не открыт — показан расчётный вариант. Откройте «Щит», чтобы собрать и настроить.'}
+          </div>
           <div style={{ overflowX: 'auto' }}>
             <table className="table">
-              <thead><tr><th>Обозн.</th><th>Линия</th><th>Кабель</th><th>Автомат</th><th>УЗО</th><th>Модули</th></tr></thead>
+              <thead><tr><th>Обозн.</th><th>Устройство / линия</th><th>Кабель</th><th>Номинал</th><th>УЗО</th><th>Модули</th></tr></thead>
               <tbody>
-                <tr><td><b>VA1</b></td><td>Ввод</td><td>—</td><td>{mainA} А, 2P</td><td>—</td><td>2</td></tr>
-                {panelLines.map((c, i) => (
-                  <tr key={c.circuit.id}>
-                    <td><b>QF{i + 1}</b>{c.rcd ? ` + WD${i + 1}` : ''}</td>
-                    <td>{c.circuit.name}</td>
-                    <td>{c.cable}</td>
-                    <td>{c.breaker} А, 1P</td>
-                    <td>{c.rcd ? `${nextBreaker(c.breaker)} А, ${c.rcdMa} мА` : '—'}</td>
-                    <td>{1 + (c.rcd ? 2 : 0)}</td>
+                {shieldRows.map((r) => (
+                  <tr key={r.key}>
+                    <td><b>{r.tag}</b></td>
+                    <td>{r.name}</td>
+                    <td>{r.cable}</td>
+                    <td>{r.breaker}</td>
+                    <td>{r.rcd}</td>
+                    <td>{r.modules}</td>
                   </tr>
                 ))}
                 <tr><td colSpan={5}><b>Итого модулей (18 мм)</b></td><td><b>{modules}</b></td></tr>
@@ -353,10 +495,9 @@ export default function Calc({ data, onBack }: { data: PlanData; onBack: () => v
           </div>
           <div className="tool-caption" style={{ marginTop: 10 }}>Бирки для печати</div>
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
-            <span style={tagStyle}>VA1 · ВВОД · {mainA}А</span>
-            {panelLines.map((c, i) => (
-              <span key={c.circuit.id} style={tagStyle}>
-                QF{i + 1} · {c.circuit.name} · {c.cable} · {c.breaker}А{c.rcd ? ` · WD${i + 1} ${nextBreaker(c.breaker)}А/${c.rcdMa}мА` : ''}
+            {shieldRows.map((r) => (
+              <span key={r.key} style={tagStyle}>
+                {r.tag} · {r.name} · {r.cable} · {r.breaker}{r.rcd !== '—' ? ` · УЗО ${r.rcd}` : ''}
               </span>
             ))}
           </div>
@@ -367,7 +508,7 @@ export default function Calc({ data, onBack }: { data: PlanData; onBack: () => v
             <h2>Смета: материалы</h2>
             <div className="actions no-print"><button className="btn" onClick={() => addCustom('mat')}>+ строка заказа</button></div>
           </div>
-          <div className="muted small" style={{ marginBottom: 8 }}>«Расчёт» — из плана. Количество и цена редактируются только для этого заказа; ↺ / × возвращают общее значение.</div>
+          <div className="muted small" style={{ marginBottom: 8 }}>Название, количество и цена редактируются для этого заказа; привязка расчёта сохраняется. ↺ / × возвращают общее значение.</div>
           <div style={{ overflowX: 'auto' }}>
             <table className="table">
               <thead><tr><th>Материал</th><th>Ед.</th><th>Расчёт</th><th>К оплате</th><th>Цена, ₽</th><th>Сумма, ₽</th><th className="no-print" /></tr></thead>
@@ -403,7 +544,7 @@ export default function Calc({ data, onBack }: { data: PlanData; onBack: () => v
           <h2>Линии (расчёт)</h2>
           <div style={{ overflowX: 'auto' }}>
             <table className="table">
-              <thead><tr><th>Линия</th><th>Тип</th><th>Точек</th><th>Вт</th><th>Ток, А</th><th>Кабель</th><th>Автомат</th><th>УЗО</th><th>План, м</th><th>Опуски, м</th><th>Перемычки, м</th><th>Всего, м</th><th>Коробок</th></tr></thead>
+              <thead><tr><th>Линия</th><th>Тип</th><th>Точек</th><th>Вт</th><th>Ток, А</th><th>Кабель</th><th>Автомат</th><th>УЗО</th><th>План, м</th><th>Опуски, м</th><th>Коммутация, м</th><th>Штроба, м</th><th>Перемычки, м</th><th>Всего, м</th><th>Коробок</th></tr></thead>
               <tbody>
                 {calcs.map((c) => (
                   <tr key={c.circuit.id}>
@@ -417,6 +558,8 @@ export default function Calc({ data, onBack }: { data: PlanData; onBack: () => v
                     <td>{c.rcd ?? '—'}</td>
                     <td>{c.planMeters}</td>
                     <td>{c.dropMeters}</td>
+                    <td>{c.commutationMeters}</td>
+                    <td>{c.chaseMeters}</td>
                     <td>{c.jumpMeters}</td>
                     <td><b>{c.meters}</b></td>
                     <td>{c.boxes}</td>

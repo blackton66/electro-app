@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import type { OpeningKind, PlanData, PointKind, Pt, Rect, Tool, Wall } from '../model/types';
+import type { ElecPoint, OpeningKind, PlanData, PointKind, Pt, Rect, Tool, Wall } from '../model/types';
 import { BUILD, circuitColor, kindInfo, roomColor, routeModeInfo } from '../model/constants';
 import { blockKinds, roomAreaM2 } from '../model/helpers';
-import { bindToWalls, pointOnWallW, projectOnWall, wallAngle, wallLen } from '../geometry/walls';
+import { bindToWalls, innerSpan, pointOnWallW, projectOnWall, wallAngle, wallLen } from '../geometry/walls';
 import { duplicateWall, overlapsExisting, smartPoint, snapKindLabel, wallEndFrom } from '../geometry/snap';
 import { roomRectAt, roomRects } from '../geometry/rooms';
 import { computeCableDraw } from '../geometry/cables';
@@ -13,6 +13,7 @@ interface Props {
   data: PlanData; tool: Tool; selectedId: string | null; editLinkId: string | null; mono: boolean;
   hiddenCircuits: string[]; hiddenKinds: PointKind[]; hidePointsWithCircuit: boolean;
   showRouting: boolean; showDrops: boolean; showLabels: boolean; labelFilter: LabelFilter; showCircuitTags: boolean; showBundles: boolean; showGrid: boolean; showZones: boolean;
+  showPointDims: boolean;
   bundleGap: number; lineWidth: number;
   onSelect: (id: string | null, kind: 'room' | 'point' | 'wall' | 'opening' | 'link') => void;
   onAddRoom: (x: number, y: number, w: number, h: number) => void;
@@ -30,18 +31,20 @@ interface Props {
 type DragState =
   | { mode: 'none' }
   | { mode: 'pan'; sx: number; sy: number; ox: number; oy: number; moved: boolean }
-  | { mode: 'point'; id: string }
-  | { mode: 'room'; id: string; sx: number; sy: number; ox: number; oy: number }
-  | { mode: 'wall'; id: string; sx: number; sy: number; ox1: number; oy1: number; ox2: number; oy2: number }
+  | { mode: 'point'; id: string; sx: number; sy: number; gx: number; gy: number; armed: boolean }
+  | { mode: 'room'; id: string; sx: number; sy: number; ox: number; oy: number; armed: boolean }
+  | { mode: 'wall'; id: string; sx: number; sy: number; ox1: number; oy1: number; ox2: number; oy2: number; armed: boolean }
   | { mode: 'wallend'; id: string; end: 1 | 2 }
-  | { mode: 'opening'; id: string; wallId: string }
+  | { mode: 'opening'; id: string; wallId: string; sx: number; sy: number; ga: number; armed: boolean }
   | { mode: 'draw' };
 interface SLabel { x: number; y: number; w: number; h: number; fs: number; text: string; stroke: string; chip?: string; ax?: number; ay?: number; }
 const clamp = (v: number, a: number, b: number) => Math.min(Math.max(v, a), b);
+const DRAG_THRESHOLD = 5;
+const DIM_COLOR = '#0c6e5f';
 const POINT_TOOLS: string[] = ['socket', 'switch', 'light', 'bra', 'panel', 'junction', 'weak'];
 const HINT_SHORT: Record<string, string> = {
-  select: 'Выбор · тянуть — переместить · фон/СКМ — панорама · колесо — зум',
-  wall: 'Клик — начало · клик — конец · Shift — своб. угол · Esc — стоп',
+  select: 'Выбор · клик — выделить · тянуть (>5 px) — переместить · фон/СКМ — панорама · колесо — зум',
+  wall: 'Клик — начало · клик/Enter — конец · стрелки — нудж 10 мм (Shift 100) · Shift — своб. угол · Esc — стоп',
   door: 'Клик по стене — дверь 900', window: 'Клик по стене — окно 1400',
   room: 'Клик в контуре — зона · тянуть — прямоугольник',
   socket: 'Клик — розетка (к стене)', switch: 'Клик — выключатель', light: 'Клик — светильник (центр комнаты)',
@@ -63,6 +66,9 @@ function outerEdges(rects: Rect[]): { x1: number; y1: number; x2: number; y2: nu
 }
 const chip: React.CSSProperties = { background: 'rgba(255,255,255,.94)', border: '1px solid #d5dde6', borderRadius: 6, padding: '5px 9px', fontSize: 12, color: '#55636f', pointerEvents: 'none', boxShadow: '0 2px 8px rgba(29,39,51,.08)' };
 const ctrlBtn: React.CSSProperties = { width: 36, height: 32, display: 'grid', placeItems: 'center', padding: 0, fontSize: 15, boxShadow: '0 2px 8px rgba(29,39,51,.12)' };
+const hudBox: React.CSSProperties = { position: 'absolute', top: 10, left: '50%', transform: 'translateX(-50%)', maxWidth: 'calc(100% - 260px)', background: 'rgba(29,39,51,.94)', color: '#fff', borderRadius: 8, padding: '8px 12px', fontSize: 12, display: 'flex', gap: 12, alignItems: 'center', flexWrap: 'wrap', justifyContent: 'center', boxShadow: '0 4px 16px rgba(0,0,0,.3)', zIndex: 6 };
+const hudNum: React.CSSProperties = { width: 84, padding: '3px 6px', fontSize: 12, borderRadius: 4, border: '1px solid #4a5563', background: '#1d2733', color: '#fff' };
+const tr = (x: number, y: number) => 'translate(' + x + ' ' + y + ')';
 
 export default function PlanSvg(p: Props) {
   const ref = useRef<SVGSVGElement>(null);
@@ -82,6 +88,10 @@ export default function PlanSvg(p: Props) {
   const [cursor, setCursor] = useState<Pt | null>(null);
   const [hoverWall, setHoverWall] = useState<{ id: string; along: number } | null>(null);
   const [msg, setMsg] = useState<{ text: string; bad: boolean } | null>(null);
+  const [exactLen, setExactLen] = useState('');
+  const [exactAng, setExactAng] = useState('0');
+  const [offRef, setOffRef] = useState<'start' | 'end'>('start');
+  const [offVal, setOffVal] = useState('');
   const drag = useRef<DragState>({ mode: 'none' });
   const pointers = useRef(new Map<number, Pt>());
   const pinch = useRef<{ d: number; mx: number; my: number } | null>(null);
@@ -89,7 +99,7 @@ export default function PlanSvg(p: Props) {
   const didFit = useRef(false);
   const msgTimer = useRef<number | undefined>(undefined);
   const px = (n: number) => n / scale;
-  const flash = (text: string, bad = false) => { setMsg({ text, bad }); window.clearTimeout(msgTimer.current); msgTimer.current = window.setTimeout(() => setMsg(null), 2600); };
+  const flash = (text: string, bad = false) => { setMsg({ text, bad }); window.clearTimeout(msgTimer.current); msgTimer.current = window.setTimeout(() => setMsg(null), 3200); };
   const INK = p.mono ? '#000' : '#101418';
 
   const hidCKey = (p.hiddenCircuits ?? []).join(',');
@@ -157,14 +167,46 @@ export default function PlanSvg(p: Props) {
     } else p.onCancelRoute();
     setRouteDraft(null); setRoutePreview(null);
   };
+
+  const finishWall = (end: Pt) => {
+    if (!wallDraft) return;
+    const len = Math.hypot(end.x - wallDraft.x1, end.y - wallDraft.y1);
+    if (len < 100) { flash('Стена короче 100 мм — отменено', true); return; }
+    if (duplicateWall(p.data.walls, wallDraft.x1, wallDraft.y1, end.x, end.y)) { flash('Такая стена уже есть', true); return; }
+    if (overlapsExisting(p.data.walls, wallDraft.x1, wallDraft.y1, end.x, end.y)) { flash('Стена накладывается на существующую', true); return; }
+    p.onAddWall(Math.round(wallDraft.x1), Math.round(wallDraft.y1), Math.round(end.x), Math.round(end.y));
+    setWallDraft({ x1: end.x, y1: end.y, x2: end.x, y2: end.y });
+  };
+  const commitExact = () => {
+    if (!wallDraft) return;
+    const len = Number(exactLen.replace(',', '.'));
+    const ang = Number(exactAng.replace(',', '.'));
+    if (!Number.isFinite(len) || len < 100) { flash('Введите длину не меньше 100 мм', true); return; }
+    const a = ((Number.isFinite(ang) ? ang : 0) * Math.PI) / 180;
+    finishWall({ x: wallDraft.x1 + Math.cos(a) * len, y: wallDraft.y1 + Math.sin(a) * len });
+  };
+
   useEffect(() => {
     const dn = (e: KeyboardEvent) => {
-      if (e.code === 'Space') spaceRef.current = true;
+      const tag = (document.activeElement?.tagName || '').toLowerCase();
+      const typing = tag === 'input' || tag === 'select' || tag === 'textarea';
+      if (e.code === 'Space' && !typing) spaceRef.current = true;
       if (p.editLinkId) {
         if (e.key === 'Enter') { e.preventDefault(); commitRoute(); }
         if (e.key === 'Escape') { e.preventDefault(); setRouteDraft(null); setRoutePreview(null); p.onCancelRoute(); }
         return;
       }
+      if (wallDraft && !typing && ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(e.key)) {
+        e.preventDefault();
+        const s = e.shiftKey ? 100 : 10;
+        setWallDraft({
+          ...wallDraft,
+          x2: wallDraft.x2 + (e.key === 'ArrowLeft' ? -s : e.key === 'ArrowRight' ? s : 0),
+          y2: wallDraft.y2 + (e.key === 'ArrowUp' ? -s : e.key === 'ArrowDown' ? s : 0),
+        });
+        return;
+      }
+      if (wallDraft && e.key === 'Enter' && !typing) { e.preventDefault(); finishWall({ x: wallDraft.x2, y: wallDraft.y2 }); return; }
       if (e.key === 'Escape' || e.key === 'Enter') { setWallDraft(null); setGuides({ gx: null, gy: null }); }
     };
     const up = (e: KeyboardEvent) => { if (e.code === 'Space') spaceRef.current = false; };
@@ -196,6 +238,12 @@ export default function PlanSvg(p: Props) {
     if (cur < L) out.push({ a: cur, b: L });
     return out;
   };
+  const armed = (d: { sx: number; sy: number; armed: boolean }, e: React.PointerEvent) => {
+    if (d.armed) return true;
+    if (Math.abs(e.clientX - d.sx) + Math.abs(e.clientY - d.sy) < DRAG_THRESHOLD) return false;
+    d.armed = true;
+    return true;
+  };
 
   const onDown = (e: React.PointerEvent<SVGSVGElement>) => {
     e.currentTarget.setPointerCapture?.(e.pointerId);
@@ -219,12 +267,7 @@ export default function PlanSvg(p: Props) {
       setGuides({ gx: sp.gx, gy: sp.gy }); setSnapKind(sp.kind);
       if (!wallDraft) { setWallDraft({ x1: sp.x, y1: sp.y, x2: sp.x, y2: sp.y }); return; }
       const end = wallEndFrom(sp, { x: wallDraft.x1, y: wallDraft.y1 }, e.shiftKey, p.data.walls);
-      const len = Math.hypot(end.x - wallDraft.x1, end.y - wallDraft.y1);
-      if (len < 100) flash('Стена короче 100 мм — отменено', true);
-      else if (duplicateWall(p.data.walls, wallDraft.x1, wallDraft.y1, end.x, end.y)) flash('Такая стена уже есть', true);
-      else if (overlapsExisting(p.data.walls, wallDraft.x1, wallDraft.y1, end.x, end.y)) flash('Стена накладывается на существующую', true);
-      else p.onAddWall(Math.round(wallDraft.x1), Math.round(wallDraft.y1), Math.round(end.x), Math.round(end.y));
-      setWallDraft({ x1: end.x, y1: end.y, x2: end.x, y2: end.y });
+      finishWall(end);
       return;
     }
     if (p.tool === 'door' || p.tool === 'window') {
@@ -271,8 +314,13 @@ export default function PlanSvg(p: Props) {
       setPos({ x: d.ox + (e.clientX - d.sx), y: d.oy + (e.clientY - d.sy) });
       return;
     }
-    if (d.mode === 'room') { p.onMoveRoom(d.id, Math.round(d.ox + (e.clientX - d.sx) / scale), Math.round(d.oy + (e.clientY - d.sy) / scale)); return; }
+    if (d.mode === 'room') {
+      if (!armed(d, e)) return;
+      p.onMoveRoom(d.id, Math.round(d.ox + (e.clientX - d.sx) / scale), Math.round(d.oy + (e.clientY - d.sy) / scale));
+      return;
+    }
     if (d.mode === 'wall') {
+      if (!armed(d, e)) return;
       const dx = (e.clientX - d.sx) / scale, dy = (e.clientY - d.sy) / scale;
       p.onMoveWall(d.id, { x1: Math.round(d.ox1 + dx), y1: Math.round(d.oy1 + dy), x2: Math.round(d.ox2 + dx), y2: Math.round(d.oy2 + dy) });
       return;
@@ -284,12 +332,16 @@ export default function PlanSvg(p: Props) {
       return;
     }
     if (d.mode === 'opening') {
+      if (!armed(d, e)) return;
       const wall = p.data.walls.find((q) => q.id === d.wallId);
-      if (wall) p.onMoveOpening(d.id, projectOnWall(wall, w.x, w.y));
+      if (wall) p.onMoveOpening(d.id, projectOnWall(wall, w.x, w.y) + d.ga);
       return;
     }
     if (d.mode === 'draw' && draft) { setDraft({ ...draft, x1: w.x, y1: w.y }); return; }
-    if (d.mode === 'point') p.onMovePoint(d.id, Math.round(w.x), Math.round(w.y));
+    if (d.mode === 'point') {
+      if (!armed(d, e)) return;
+      p.onMovePoint(d.id, Math.round(w.x + d.gx), Math.round(w.y + d.gy));
+    }
   };
   const onUp = (e: React.PointerEvent<SVGSVGElement>) => {
     pointers.current.delete(e.pointerId);
@@ -304,7 +356,11 @@ export default function PlanSvg(p: Props) {
     drag.current = { mode: 'none' };
     setDraft(null);
   };
-  const onDouble = () => { if (p.editLinkId) { commitRoute(); return; } setWallDraft(null); setGuides({ gx: null, gy: null }); };
+  const onDouble = () => {
+    if (p.editLinkId) { commitRoute(); return; }
+    if (wallDraft) { finishWall({ x: wallDraft.x2, y: wallDraft.y2 }); return; }
+    setWallDraft(null); setGuides({ gx: null, gy: null });
+  };
 
   const ci = (id: string) => p.data.circuits.findIndex((c) => c.id === id);
   const circuitName = (id: string) => p.data.circuits.find((c) => c.id === id)?.name ?? '';
@@ -320,7 +376,6 @@ export default function PlanSvg(p: Props) {
   const selWall = p.data.walls.find((w) => w.id === p.selectedId);
   const empty = p.data.walls.length === 0 && p.data.points.length === 0 && p.data.rooms.length === 0;
 
-  /* сторона стены, куда смотрит пиктограмма: всегда внутрь своей комнаты */
   const wallFlip = (wallId: string, along: number, roomId: string): { angle: number; flip: number } => {
     const w = p.data.walls.find((q) => q.id === wallId);
     if (!w) return { angle: 0, flip: 1 };
@@ -348,6 +403,43 @@ export default function PlanSvg(p: Props) {
     return { angle, flip: side > 0 ? -1 : 1 };
   };
 
+  /* Монтажная привязка точки: размер вдоль стены от её начала либо координаты X/Y. */
+  const pointDims = (d: ElecPoint) => {
+    const w = d.wallId ? p.data.walls.find((q) => q.id === d.wallId) : undefined;
+    if (w) {
+      const L = wallLen(w) || 1;
+      const along = clamp(projectOnWall(w, d.x, d.y), 0, L);
+      const horiz = Math.abs(w.y1 - w.y2) < 1;
+      const off = w.thickness / 2 + 260;
+      const room = p.data.rooms.find((r) => r.id === d.roomId);
+      const inRoom = (qx: number, qy: number) => !!room && roomRects(room).some((q) => qx >= q.x && qx <= q.x + q.w && qy >= q.y && qy <= q.y + q.h);
+      const side = inRoom(d.x + (horiz ? 0 : off), d.y + (horiz ? off : 0)) ? -1 : 1;
+      const ox = horiz ? 0 : off * side;
+      const oy = horiz ? off * side : 0;
+      const t = along / L;
+      const ax = w.x1 + (w.x2 - w.x1) * t + ox;
+      const ay = w.y1 + (w.y2 - w.y1) * t + oy;
+      const sx = w.x1 + ox, sy = w.y1 + oy;
+      const tick = horiz ? { x: 0, y: px(5) } : { x: px(5), y: 0 };
+      return (
+        <g key={'dim' + d.id} style={{ pointerEvents: 'none' }}>
+          <line x1={d.x} y1={d.y} x2={ax} y2={ay} stroke={DIM_COLOR} strokeWidth={1} strokeDasharray="3 3" vectorEffect="non-scaling-stroke" />
+          <line x1={sx} y1={sy} x2={ax} y2={ay} stroke={DIM_COLOR} strokeWidth={1.2} vectorEffect="non-scaling-stroke" />
+          <line x1={sx - tick.x} y1={sy - tick.y} x2={sx + tick.x} y2={sy + tick.y} stroke={DIM_COLOR} strokeWidth={1.5} vectorEffect="non-scaling-stroke" />
+          <line x1={ax - tick.x} y1={ay - tick.y} x2={ax + tick.x} y2={ay + tick.y} stroke={DIM_COLOR} strokeWidth={1.5} vectorEffect="non-scaling-stroke" />
+          <text x={(sx + ax) / 2 + (horiz ? 0 : -px(5))} y={(sy + ay) / 2 + (horiz ? -px(5) : px(4))} fontSize={px(10)} fill={DIM_COLOR} fontWeight={700} textAnchor="middle">{Math.round(along)}</text>
+        </g>
+      );
+    }
+    return (
+      <g key={'dim' + d.id} style={{ pointerEvents: 'none' }}>
+        <line x1={0} y1={d.y} x2={d.x} y2={d.y} stroke={DIM_COLOR} strokeWidth={1} strokeDasharray="4 4" vectorEffect="non-scaling-stroke" opacity={0.6} />
+        <line x1={d.x} y1={0} x2={d.x} y2={d.y} stroke={DIM_COLOR} strokeWidth={1} strokeDasharray="4 4" vectorEffect="non-scaling-stroke" opacity={0.6} />
+        <text x={d.x + px(8)} y={d.y + px(15)} fontSize={px(10)} fill={DIM_COLOR} fontWeight={700}>X {Math.round(d.x)} · Y {Math.round(d.y)}</text>
+      </g>
+    );
+  };
+
   const step = scale > 0.09 ? 100 : scale > 0.02 ? 500 : 1000;
   const gx0 = Math.floor((-pos.x / scale) / step) * step, gx1 = (size.w - pos.x) / scale;
   const gy0 = Math.floor((-pos.y / scale) / step) * step, gy1 = (size.h - pos.y) / scale;
@@ -363,7 +455,7 @@ export default function PlanSvg(p: Props) {
     if (p.showZones && p.labelFilter.room) {
       p.data.rooms.forEach((r, i) => {
         const q0 = roomRects(r)[0];
-        placed.push({ x: q0.x * scale + pos.x + 6, y: q0.y * scale + pos.y + 6, w: r.name.length * 6.4 + 44, h: 16, fs: 10, text: `${r.name} · ${roomAreaM2(r).toFixed(1)} м²`, stroke: p.mono ? '#000' : roomColor(i), chip: p.mono ? undefined : roomColor(i) });
+        placed.push({ x: q0.x * scale + pos.x + 6, y: q0.y * scale + pos.y + 6, w: r.name.length * 6.4 + 44, h: 16, fs: 10, text: r.name + ' · ' + roomAreaM2(r).toFixed(1) + ' м²', stroke: p.mono ? '#000' : roomColor(i), chip: p.mono ? undefined : roomColor(i) });
       });
     }
     const offsets: [number, number][] = [[26, -26], [-26, -26], [26, 26], [-26, 26], [44, -8], [-44, -8], [8, -44], [8, 44], [60, -40], [-60, -40], [60, 40], [-60, 40]];
@@ -382,7 +474,7 @@ export default function PlanSvg(p: Props) {
       const out = p.data.links.filter((l) => l.fromId === b.id).length;
       const v = boxVariant(b.circuitId);
       const mark = v === 'light' ? 'О' : v === 'weak' ? 'С' : v === 'socket' ? 'Р' : '—';
-      pushLeader(b.x * scale + pos.x, b.y * scale + pos.y, `${b.name} [${mark}] ${inc}→${out}`, p.mono ? '#000' : color(b.circuitId));
+      pushLeader(b.x * scale + pos.x, b.y * scale + pos.y, b.name + ' [' + mark + '] ' + inc + '→' + out, p.mono ? '#000' : color(b.circuitId));
     });
     devices.forEach((d) => {
       const skip = d.kind === 'socket' || d.kind === 'weak' ? !p.labelFilter.socket : d.kind === 'switch' ? !p.labelFilter.switch : d.kind === 'panel' ? false : !p.labelFilter.light;
@@ -390,7 +482,7 @@ export default function PlanSvg(p: Props) {
       const ri = roomIdx(d.roomId);
       const rc = p.mono ? '#000' : ri >= 0 ? roomColor(ri) : 'rgba(60,72,85,0.4)';
       const rn = ri >= 0 ? p.data.rooms[ri].name : '';
-      const text = d.name + (p.showCircuitTags && circuitName(d.circuitId) ? ` [${circuitName(d.circuitId)}]` : '') + (rn ? ` · ${rn}` : '');
+      const text = d.name + (p.showCircuitTags && circuitName(d.circuitId) ? ' [' + circuitName(d.circuitId) + ']' : '') + (rn ? ' · ' + rn : '');
       pushLeader(d.x * scale + pos.x, d.y * scale + pos.y, text, rc, p.mono ? undefined : rc);
     });
     labels.push(...placed);
@@ -410,13 +502,60 @@ export default function PlanSvg(p: Props) {
   const modeInfo = routeModeInfo(p.data.settings.routeMode);
   const hiddenCount = (p.hiddenCircuits?.length ?? 0) + (p.hiddenKinds?.length ?? 0);
 
+  const hoverWallInfo = cursor ? (() => {
+    let best: { w: Wall; along: number; q: Pt; d: number } | null = null;
+    for (const w of p.data.walls) {
+      const along = projectOnWall(w, cursor.x, cursor.y);
+      const q = pointOnWallW(w, along);
+      const d = Math.hypot(cursor.x - q.x, cursor.y - q.y);
+      if (d <= Math.max(200, w.thickness) && (!best || d < best.d)) best = { w, along, q, d };
+    }
+    return best;
+  })() : null;
+  const snapPreview = cursor ? smartPoint(p.data.walls, cursor.x, cursor.y) : null;
+  const curSx = cursor ? cursor.x * scale + pos.x : 0;
+  const curSy = cursor ? cursor.y * scale + pos.y : 0;
+  const placeStart = () => {
+    if (!hoverWallInfo) { flash('Наведите курсор на стену', true); return; }
+    const off = Number(offVal.replace(',', '.'));
+    if (!Number.isFinite(off) || off < 0) { flash('Введите отступ вдоль стены в мм', true); return; }
+    const w = hoverWallInfo.w;
+    const L = wallLen(w);
+    const a = offRef === 'start' ? Math.min(off, L) : Math.max(0, L - Math.min(off, L));
+    const q = pointOnWallW(w, a);
+    setWallDraft({ x1: q.x, y1: q.y, x2: q.x, y2: q.y });
+    setGuides({ gx: q.x, gy: q.y });
+    flash('Начало на «' + w.name + '»: ' + Math.round(a) + ' мм от ' + (offRef === 'start' ? 'начала' : 'конца') + '. Тяните и клик/Enter — конец.');
+  };
+
+  const draftWallObj: Wall | null = wallDraft ? {
+    id: '__draft__', name: 'draft', x1: wallDraft.x1, y1: wallDraft.y1, x2: wallDraft.x2, y2: wallDraft.y2,
+    thickness: p.data.settings.newWallThicknessMm, type: p.data.settings.newWallType,
+  } : null;
+  const draftAxis = draftWallObj ? Math.round(wallLen(draftWallObj)) : 0;
+  const draftInner = draftWallObj ? Math.round(innerSpan(p.data.walls, draftWallObj)) : 0;
+  const draftAng = draftWallObj ? Math.round(wallAngle(draftWallObj)) : 0;
+  const startSnap = wallDraft ? nearestWall(wallDraft.x1, wallDraft.y1, 60) : null;
+  const endSnap = wallDraft ? nearestWall(wallDraft.x2, wallDraft.y2, 60) : null;
+  const draftLine1 = 'ось ' + draftAxis + ' мм · просвет ' + draftInner + ' мм';
+  const draftLine2 = 'угол ' + draftAng + '° · ' + snapKindLabel(snapKind) + (endSnap ? ' · ' + endSnap.wall.name : '');
+  const draftLabelW = Math.max(draftLine1.length, draftLine2.length) * 6.7 + 14;
+  const startText = startSnap ? 'начало: ' + startSnap.wall.name + ' · ' + startSnap.along + ' мм' : '';
+  const startLabelW = startText.length * 6.4 + 12;
+  const selWallText = selWall
+    ? selWall.name + ' · ось ' + Math.round(wallLen(selWall)) + ' · просвет ' + Math.round(innerSpan(p.data.walls, selWall)) + ' · ' + selWall.thickness + ' мм'
+    : '';
+  const selWallLabelW = selWallText.length * 6.8 + 14;
+  const hudStart = wallDraft ? 'старт (' + Math.round(wallDraft.x1) + ', ' + Math.round(wallDraft.y1) + ')' : 'кликните начало';
+  const hudDims = 'ось ' + draftAxis + ' · просвет ' + draftInner + ' · ' + draftAng + '°';
+
   const sym = (kind: PointKind, keys: number, s: number, variant: BoxVariant = 'other', col: string = INK) => {
     const st = { fill: '#fff', stroke: col, strokeWidth: 1.7, vectorEffect: 'non-scaling-stroke' as const };
     const ln = { stroke: col, strokeWidth: 1.6, vectorEffect: 'non-scaling-stroke' as const };
     if (kind === 'socket' || kind === 'weak') {
       return (
         <g>
-          <path d={`M ${-s} 0 A ${s} ${s} 0 0 1 ${s} 0 Z`} {...st} />
+          <path d={'M ' + (-s) + ' 0 A ' + s + ' ' + s + ' 0 0 1 ' + s + ' 0 Z'} {...st} />
           <line x1={0} y1={-s} x2={0} y2={-s * 1.7} {...ln} />
           {kind === 'weak' && <line x1={-s * 0.5} y1={-s * 0.35} x2={s * 0.5} y2={-s * 0.35} {...ln} />}
         </g>
@@ -452,7 +591,7 @@ export default function PlanSvg(p: Props) {
     }
     return (
       <g>
-        <path d={`M 0 ${-s} L ${s} 0 L 0 ${s} L ${-s} 0 Z`} {...st} />
+        <path d={'M 0 ' + (-s) + ' L ' + s + ' 0 L 0 ' + s + ' L ' + (-s) + ' 0 Z'} {...st} />
         {variant === 'light' ? (
           <g>
             <line x1={-s * 0.34} y1={-s * 0.34} x2={s * 0.34} y2={s * 0.34} {...ln} />
@@ -467,24 +606,35 @@ export default function PlanSvg(p: Props) {
     );
   };
 
+  const grabPoint = (e: React.PointerEvent, id: string, x: number, y: number) => {
+    const w = toWorld(e.clientX, e.clientY);
+    drag.current = { mode: 'point', id, sx: e.clientX, sy: e.clientY, gx: x - w.x, gy: y - w.y, armed: false };
+  };
+
   return (
     <div className="canvas-wrap" ref={wrapRef}>
       <svg ref={ref} width="100%" height="100%" onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp} onPointerCancel={onUp}
         onDoubleClick={onDouble} onContextMenu={(e) => { e.preventDefault(); setWallDraft(null); setGuides({ gx: null, gy: null }); }}
         style={{ cursor: p.editLinkId ? 'crosshair' : p.tool === 'select' ? 'default' : 'crosshair', display: 'block', touchAction: 'none', userSelect: 'none', background: p.mono ? '#fff' : undefined }}>
-        <g transform={`translate(${pos.x} ${pos.y}) scale(${scale})`}>
+        <g transform={tr(pos.x, pos.y) + ' scale(' + scale + ')'}>
           {gridV.map((v) => <line key={'v' + v} x1={v} y1={gy0} x2={v} y2={gy1} stroke={v % 1000 === 0 ? '#dfe6ee' : '#eef2f7'} strokeWidth={1} vectorEffect="non-scaling-stroke" />)}
           {gridH.map((v) => <line key={'h' + v} x1={gx0} y1={v} x2={gx1} y2={v} stroke={v % 1000 === 0 ? '#dfe6ee' : '#eef2f7'} strokeWidth={1} vectorEffect="non-scaling-stroke" />)}
           {guides.gx !== null && <line x1={guides.gx} y1={gy0} x2={guides.gx} y2={gy1} stroke="#e91e63" strokeWidth={1} strokeDasharray="6 6" vectorEffect="non-scaling-stroke" opacity={0.55} />}
           {guides.gy !== null && <line x1={gx0} y1={guides.gy} x2={gx1} y2={guides.gy} stroke="#e91e63" strokeWidth={1} strokeDasharray="6 6" vectorEffect="non-scaling-stroke" opacity={0.55} />}
+          {p.tool === 'wall' && cursor && (
+            <g style={{ pointerEvents: 'none' }}>
+              <line x1={cursor.x} y1={gy0} x2={cursor.x} y2={gy1} stroke="#1f6fb2" strokeWidth={1} strokeDasharray="4 6" vectorEffect="non-scaling-stroke" opacity={0.3} />
+              <line x1={gx0} y1={cursor.y} x2={gx1} y2={cursor.y} stroke="#1f6fb2" strokeWidth={1} strokeDasharray="4 6" vectorEffect="non-scaling-stroke" opacity={0.3} />
+            </g>
+          )}
           {p.showZones && p.data.rooms.map((r, i) => (
             <g key={r.id} onPointerDown={(e) => {
               if (p.tool !== 'select' || p.editLinkId) return;
               e.stopPropagation();
               p.onSelect(r.id, 'room');
-              drag.current = { mode: 'room', id: r.id, sx: e.clientX, sy: e.clientY, ox: r.x, oy: r.y };
+              drag.current = { mode: 'room', id: r.id, sx: e.clientX, sy: e.clientY, ox: r.x, oy: r.y, armed: false };
             }} style={{ cursor: 'move' }}>
-              <path d={roomRects(r).map((q) => `M${q.x} ${q.y}h${q.w}v${q.h}h${-q.w}Z`).join('')} fill={p.mono ? 'none' : `${roomColor(i)}14`} stroke="none" shapeRendering="crispEdges" />
+              <path d={roomRects(r).map((q) => 'M' + q.x + ' ' + q.y + 'h' + q.w + 'v' + q.h + 'h' + (-q.w) + 'Z').join('')} fill={p.mono ? 'none' : roomColor(i) + '14'} stroke="none" shapeRendering="crispEdges" />
               {p.selectedId === r.id && outerEdges(roomRects(r)).map((e2, j) => (
                 <line key={j} x1={e2.x1} y1={e2.y1} x2={e2.x2} y2={e2.y2} stroke={p.mono ? '#000' : '#e67e22'} strokeWidth={2} strokeDasharray="8 6" vectorEffect="non-scaling-stroke" />
               ))}
@@ -506,7 +656,7 @@ export default function PlanSvg(p: Props) {
                     if (p.tool !== 'select' || p.editLinkId) return;
                     e.stopPropagation();
                     p.onSelect(w.id, 'wall');
-                    drag.current = { mode: 'wall', id: w.id, sx: e.clientX, sy: e.clientY, ox1: w.x1, oy1: w.y1, ox2: w.x2, oy2: w.y2 };
+                    drag.current = { mode: 'wall', id: w.id, sx: e.clientX, sy: e.clientY, ox1: w.x1, oy1: w.y1, ox2: w.x2, oy2: w.y2, armed: false };
                   }} style={{ cursor: 'move' }} />
                 {p.selectedId === w.id && (
                   <g shapeRendering="auto">
@@ -536,7 +686,8 @@ export default function PlanSvg(p: Props) {
                           if (p.tool !== 'select' || p.editLinkId) return;
                           e.stopPropagation();
                           p.onSelect(o.id, 'opening');
-                          drag.current = { mode: 'opening', id: o.id, wallId: w.id };
+                          const wp = toWorld(e.clientX, e.clientY);
+                          drag.current = { mode: 'opening', id: o.id, wallId: w.id, sx: e.clientX, sy: e.clientY, ga: o.along - projectOnWall(w, wp.x, wp.y), armed: false };
                         }} style={{ cursor: 'move' }} />
                     </g>
                   );
@@ -552,34 +703,36 @@ export default function PlanSvg(p: Props) {
             return <line x1={a.x} y1={a.y} x2={b.x} y2={b.y} stroke={p.tool === 'door' ? '#8b5a2b' : '#7fb3e3'} strokeWidth={w.thickness + 20} opacity={0.35} style={{ pointerEvents: 'none' }} />;
           })()}
           {p.showRouting && segs.map((s) => (
-            <polyline key={`sk${s.id}`} points={s.path.map((q) => `${q.x},${q.y}`).join(' ')} fill="none"
+            <polyline key={'sk' + s.id} points={s.path.map((q) => q.x + ',' + q.y).join(' ')} fill="none"
               stroke={p.mono ? 'rgba(0,0,0,.35)' : 'rgba(85,99,111,0.4)'} strokeWidth={1} strokeDasharray="3 4" vectorEffect="non-scaling-stroke" style={{ pointerEvents: 'none' }} />
           ))}
           {wallDraft && (
             <g style={{ pointerEvents: 'none' }}>
               <line x1={wallDraft.x1} y1={wallDraft.y1} x2={wallDraft.x2} y2={wallDraft.y2} stroke={newWallCol} strokeWidth={p.data.settings.newWallThicknessMm} opacity={0.45} />
               <line x1={wallDraft.x1} y1={wallDraft.y1} x2={wallDraft.x2} y2={wallDraft.y2} stroke="#27ae60" strokeWidth={2} strokeDasharray="8 6" vectorEffect="non-scaling-stroke" />
+              <circle cx={wallDraft.x1} cy={wallDraft.y1} r={px(7)} fill="#fff" stroke="#2980b9" strokeWidth={2.5} vectorEffect="non-scaling-stroke" />
               <circle cx={wallDraft.x2} cy={wallDraft.y2} r={px(6)} fill="none" stroke="#27ae60" strokeWidth={2} vectorEffect="non-scaling-stroke" />
             </g>
           )}
+          {p.showPointDims && allPts.map((d) => pointDims(d))}
           {p.showRouting && segs.map((s) => (
-            <polyline key={`hit${s.id}`} points={s.path.map((q) => `${q.x},${q.y}`).join(' ')} fill="none" stroke="transparent" strokeWidth={12} vectorEffect="non-scaling-stroke"
+            <polyline key={'hit' + s.id} points={s.path.map((q) => q.x + ',' + q.y).join(' ')} fill="none" stroke="transparent" strokeWidth={12} vectorEffect="non-scaling-stroke"
               onPointerDown={(e) => { if (p.tool !== 'select' || p.editLinkId) return; e.stopPropagation(); p.onSelect(s.linkId, 'link'); }} style={{ cursor: 'pointer' }} />
           ))}
           {p.showRouting && p.selectedId && segs.filter((s) => s.linkId === p.selectedId).map((s) => (
-            <polyline key={`sel${s.id}`} points={s.path.map((q) => `${q.x},${q.y}`).join(' ')} fill="none" stroke={p.mono ? '#000' : '#e67e22'} strokeWidth={p.lineWidth + 4} vectorEffect="non-scaling-stroke" opacity={0.35} />
+            <polyline key={'sel' + s.id} points={s.path.map((q) => q.x + ',' + q.y).join(' ')} fill="none" stroke={p.mono ? '#000' : '#e67e22'} strokeWidth={p.lineWidth + 4} vectorEffect="non-scaling-stroke" opacity={0.35} />
           ))}
           {p.showRouting && cableLines.map((c) => (
-            <polyline key={c.segId} points={c.points.map((q) => `${q.x},${q.y}`).join(' ')} fill="none" stroke={color(c.circuitId)} strokeWidth={p.lineWidth} vectorEffect="non-scaling-stroke" opacity={0.92} strokeLinejoin="round" />
+            <polyline key={c.segId} points={c.points.map((q) => q.x + ',' + q.y).join(' ')} fill="none" stroke={color(c.circuitId)} strokeWidth={p.lineWidth} vectorEffect="non-scaling-stroke" opacity={0.92} strokeLinejoin="round" />
           ))}
           {p.showRouting && p.showBundles && draw.bundles.map((b) => {
             const mid = (b.a + b.b) / 2;
             const extra = 320 + (b.count * p.bundleGap) / 2;
             const x = (b.axis === 'h' ? mid : b.coord + extra) * scale + pos.x;
             const y = (b.axis === 'h' ? b.coord + extra : mid) * scale + pos.y;
-            const t = `×${b.count}`;
+            const t = '×' + b.count;
             return (
-              <g key={b.id} transform={`translate(${x} ${y})`} style={{ pointerEvents: 'none' }}>
+              <g key={b.id} transform={tr(x, y)} style={{ pointerEvents: 'none' }}>
                 <rect width={t.length * 7.2 + 12} height={20} fill={p.mono ? '#fff' : color(b.circuitId)} stroke={p.mono ? '#000' : 'rgba(0,0,0,.25)'} rx={4} />
                 <text x={6} y={14} fontSize={12} fill={p.mono ? '#000' : '#fff'} fontWeight={700}>{t}</text>
               </g>
@@ -587,7 +740,7 @@ export default function PlanSvg(p: Props) {
           })}
           {p.editLinkId && editFrom && editTo && (
             <g style={{ pointerEvents: 'none' }}>
-              <polyline points={[{ x: editFrom.x, y: editFrom.y }, ...(routeDraft ?? []), ...(routePreview ? [routePreview] : []), { x: editTo.x, y: editTo.y }].map((q) => `${q.x},${q.y}`).join(' ')} fill="none" stroke="#27ae60" strokeWidth={2.5} vectorEffect="non-scaling-stroke" />
+              <polyline points={[{ x: editFrom.x, y: editFrom.y }, ...(routeDraft ?? []), ...(routePreview ? [routePreview] : []), { x: editTo.x, y: editTo.y }].map((q) => q.x + ',' + q.y).join(' ')} fill="none" stroke="#27ae60" strokeWidth={2.5} vectorEffect="non-scaling-stroke" />
               {(routeDraft ?? []).map((q, i) => <rect key={i} x={q.x - px(4)} y={q.y - px(4)} width={px(8)} height={px(8)} fill="#fff" stroke="#27ae60" strokeWidth={2} vectorEffect="non-scaling-stroke" />)}
               <circle cx={editFrom.x} cy={editFrom.y} r={px(10)} fill="none" stroke="#2980b9" strokeWidth={2.5} vectorEffect="non-scaling-stroke" />
               <circle cx={editTo.x} cy={editTo.y} r={px(10)} fill="none" stroke="#27ae60" strokeWidth={2.5} vectorEffect="non-scaling-stroke" />
@@ -597,9 +750,9 @@ export default function PlanSvg(p: Props) {
             const v = boxVariant(b.circuitId);
             const col = p.mono ? '#000' : ci(b.circuitId) >= 0 ? circuitColor(ci(b.circuitId)) : kindInfo('junction').color;
             return (
-              <g key={b.id} onPointerDown={(e) => { if (p.tool !== 'select' || p.editLinkId) return; e.stopPropagation(); p.onSelect(b.id, 'point'); drag.current = { mode: 'point', id: b.id }; }} style={{ cursor: 'move' }}>
+              <g key={b.id} onPointerDown={(e) => { if (p.tool !== 'select' || p.editLinkId) return; e.stopPropagation(); p.onSelect(b.id, 'point'); grabPoint(e, b.id, b.x, b.y); }} style={{ cursor: 'move' }}>
                 {p.selectedId === b.id && <circle cx={b.x} cy={b.y} r={px(16)} fill="none" stroke={p.mono ? '#000' : '#e67e22'} strokeWidth={2} vectorEffect="non-scaling-stroke" />}
-                <g transform={`translate(${b.x} ${b.y})`}>{sym('junction', 1, px(8), v, col)}</g>
+                <g transform={tr(b.x, b.y)}>{sym('junction', 1, px(8), v, col)}</g>
                 <text x={b.x + px(11)} y={b.y - px(9)} fontSize={px(9)} fill={p.mono ? '#000' : col} style={{ pointerEvents: 'none' }}>{BOX_CODE[v]}</text>
               </g>
             );
@@ -610,49 +763,74 @@ export default function PlanSvg(p: Props) {
             const stepPx = px(16);
             const or = d.wallId ? wallFlip(d.wallId, d.along, d.roomId) : { angle: 0, flip: 1 };
             return (
-              <g key={d.id} style={{ cursor: 'move' }} onPointerDown={(e) => { if (p.tool !== 'select' || p.editLinkId) return; e.stopPropagation(); p.onSelect(d.id, 'point'); drag.current = { mode: 'point', id: d.id }; }}>
+              <g key={d.id} style={{ cursor: 'move' }} onPointerDown={(e) => { if (p.tool !== 'select' || p.editLinkId) return; e.stopPropagation(); p.onSelect(d.id, 'point'); grabPoint(e, d.id, d.x, d.y); }}>
                 {p.selectedId === d.id && <circle cx={d.x} cy={d.y} r={px(15) + n * px(4)} fill="none" stroke={p.mono ? '#000' : '#e67e22'} strokeWidth={2} vectorEffect="non-scaling-stroke" />}
                 {!p.mono && ci(d.circuitId) >= 0 && <circle cx={d.x} cy={d.y} r={px(13) + n * px(3)} fill="none" stroke={circuitColor(ci(d.circuitId))} strokeWidth={1.2} vectorEffect="non-scaling-stroke" opacity={0.7} />}
                 {d.wallId ? (
-                  <g transform={`translate(${d.x} ${d.y}) rotate(${or.angle})`}>
+                  <g transform={tr(d.x, d.y) + ' rotate(' + or.angle + ')'}>
                     {kinds.map((k, i) => (
-                      <g key={i} transform={`translate(${i * stepPx - ((n - 1) * stepPx) / 2} 0) scale(1 ${or.flip})`}>
+                      <g key={i} transform={tr(i * stepPx - ((n - 1) * stepPx) / 2, 0) + ' scale(1 ' + or.flip + ')'}>
                         {sym(k, d.postKeys?.[i] ?? 1, px(8))}
                       </g>
                     ))}
                   </g>
                 ) : (
                   kinds.map((k, i) => (
-                    <g key={i} transform={`translate(${d.x + i * stepPx - ((n - 1) * stepPx) / 2} ${d.y})`}>{sym(k, d.postKeys?.[i] ?? 1, px(8))}</g>
+                    <g key={i} transform={tr(d.x + i * stepPx - ((n - 1) * stepPx) / 2, d.y)}>{sym(k, d.postKeys?.[i] ?? 1, px(8))}</g>
                   ))
                 )}
-                {p.mono && <text x={d.x + px(11)} y={d.y + px(16)} fontSize={px(9)} fill="#000" style={{ pointerEvents: 'none' }}>{CODE[d.kind]}{n > 1 ? `×${n}` : ''}</text>}
+                {p.mono && <text x={d.x + px(11)} y={d.y + px(16)} fontSize={px(9)} fill="#000" style={{ pointerEvents: 'none' }}>{CODE[d.kind]}{n > 1 ? '×' + n : ''}</text>}
                 {p.showDrops && !p.mono && d.kind !== 'panel' && d.kind !== 'light' && (
                   <text x={d.x + px(11)} y={d.y + px(16)} fontSize={px(9)} fill="#7b8794" style={{ pointerEvents: 'none' }}>h{d.heightMm}</text>
                 )}
               </g>
             );
           })}
-          {ghost && <g transform={`translate(${ghost.x} ${ghost.y})`} opacity={0.45} style={{ pointerEvents: 'none' }}>{sym(ghost.kind, 1, px(8))}</g>}
+          {ghost && <g transform={tr(ghost.x, ghost.y)} opacity={0.45} style={{ pointerEvents: 'none' }}>{sym(ghost.kind, 1, px(8))}</g>}
           {draft && <rect x={Math.min(draft.x0, draft.x1)} y={Math.min(draft.y0, draft.y1)} width={Math.abs(draft.x1 - draft.x0)} height={Math.abs(draft.y1 - draft.y0)} fill="rgba(46,204,113,0.15)" stroke="#27ae60" strokeWidth={2} strokeDasharray="6 4" vectorEffect="non-scaling-stroke" style={{ pointerEvents: 'none' }} />}
         </g>
         <g style={{ pointerEvents: 'none' }}>
-          {wallDraft && (
-            <g transform={`translate(${((wallDraft.x1 + wallDraft.x2) / 2) * scale + pos.x + 12} ${((wallDraft.y1 + wallDraft.y2) / 2) * scale + pos.y - 26})`}>
-              <rect width={158} height={20} fill="rgba(39,174,96,0.95)" rx={4} />
-              <text x={6} y={14} fontSize={12} fill="#fff" fontWeight={700}>{Math.round(Math.hypot(wallDraft.x2 - wallDraft.x1, wallDraft.y2 - wallDraft.y1))} мм · {snapKindLabel(snapKind)}</text>
+          {hoverWallInfo && (() => {
+            const w = hoverWallInfo.w, q = hoverWallInfo.q;
+            const dx = w.x2 - w.x1, dy = w.y2 - w.y1;
+            const L = Math.hypot(dx, dy) || 1;
+            const nx = -dy / L, ny = dx / L;
+            const off = w.thickness / 2 + 250;
+            const ax = w.x1 + nx * off, ay = w.y1 + ny * off;
+            const bx = q.x + nx * off, by = q.y + ny * off;
+            return (
+              <g>
+                <line x1={w.x1 + nx * (w.thickness / 2)} y1={w.y1 + ny * (w.thickness / 2)} x2={ax} y2={ay} stroke="#1f6fb2" strokeWidth={1} vectorEffect="non-scaling-stroke" />
+                <line x1={q.x + nx * (w.thickness / 2)} y1={q.y + ny * (w.thickness / 2)} x2={bx} y2={by} stroke="#1f6fb2" strokeWidth={1} vectorEffect="non-scaling-stroke" />
+                <line x1={ax} y1={ay} x2={bx} y2={by} stroke="#1f6fb2" strokeWidth={1.5} vectorEffect="non-scaling-stroke" />
+                <circle cx={q.x} cy={q.y} r={px(4)} fill="none" stroke="#1f6fb2" strokeWidth={2} vectorEffect="non-scaling-stroke" />
+                <text x={(ax + bx) / 2 + nx * 140} y={(ay + by) / 2 + ny * 140} fontSize={px(11)} fill="#1f6fb2" fontWeight={700} textAnchor="middle">{hoverWallInfo.along}</text>
+              </g>
+            );
+          })()}
+          {wallDraft !== null && (
+            <g transform={tr(((wallDraft.x1 + wallDraft.x2) / 2) * scale + pos.x + 12, ((wallDraft.y1 + wallDraft.y2) / 2) * scale + pos.y - 46)}>
+              <rect width={draftLabelW} height={36} fill="rgba(39,174,96,0.95)" rx={4} />
+              <text x={7} y={15} fontSize={12} fill="#ffffff" fontWeight={700}>{draftLine1}</text>
+              <text x={7} y={29} fontSize={11} fill="#eafff3">{draftLine2}</text>
             </g>
           )}
-          {selWall && !p.editLinkId && (
-            <g transform={`translate(${((selWall.x1 + selWall.x2) / 2) * scale + pos.x + 12} ${((selWall.y1 + selWall.y2) / 2) * scale + pos.y + 8})`}>
-              <rect width={(selWall.name.length + 26) * 7.2} height={20} fill="rgba(255,255,255,0.95)" stroke={p.mono ? '#000' : '#e67e22'} rx={4} />
-              <text x={6} y={14} fontSize={12} fill={p.mono ? '#000' : '#b3541e'}>{selWall.name} · {Math.round(wallLen(selWall))} мм · {selWall.type === 'bearing' ? 'несущая' : 'перегородка'} {selWall.thickness}</text>
+          {wallDraft !== null && startSnap !== null && (
+            <g transform={tr(wallDraft.x1 * scale + pos.x + 10, wallDraft.y1 * scale + pos.y + 12)}>
+              <rect width={startLabelW} height={18} fill="rgba(41,128,185,0.92)" rx={3} />
+              <text x={6} y={13} fontSize={11} fill="#ffffff">{startText}</text>
+            </g>
+          )}
+          {selWall !== undefined && !p.editLinkId && (
+            <g transform={tr(((selWall.x1 + selWall.x2) / 2) * scale + pos.x + 12, ((selWall.y1 + selWall.y2) / 2) * scale + pos.y + 8)}>
+              <rect width={selWallLabelW} height={20} fill="rgba(255,255,255,0.95)" stroke={p.mono ? '#000' : '#e67e22'} rx={4} />
+              <text x={7} y={14} fontSize={12} fill={p.mono ? '#000' : '#b3541e'}>{selWallText}</text>
             </g>
           )}
           {labels.map((l, i) => (
             <g key={i}>
               {l.ax !== undefined && l.ay !== undefined && <line x1={l.ax} y1={l.ay} x2={clamp(l.ax, l.x, l.x + l.w)} y2={clamp(l.ay, l.y, l.y + l.h)} stroke="#9aa7b4" strokeWidth={1} />}
-              <g transform={`translate(${l.x} ${l.y})`}>
+              <g transform={tr(l.x, l.y)}>
                 <rect width={l.w} height={l.h} fill="rgba(255,255,255,0.94)" stroke={l.stroke} strokeWidth={1.2} rx={3} />
                 {l.chip && <rect x={2} y={3} width={10} height={10} fill={l.chip} rx={2} />}
                 <text x={l.chip ? 15 : 4} y={l.fs + 2} fontSize={l.fs} fill="#33404d">{l.text}</text>
@@ -661,6 +839,42 @@ export default function PlanSvg(p: Props) {
           ))}
         </g>
       </svg>
+      {cursor && !p.mono && (
+        <div style={{ ...chip, position: 'absolute', left: curSx + 14, top: curSy + 14, zIndex: 6, fontSize: 11, lineHeight: '15px', maxWidth: 340, whiteSpace: 'nowrap' }}>
+          <div><b>X {Math.round(cursor.x)} · Y {Math.round(cursor.y)}</b> мм · ({(cursor.x / 1000).toFixed(2)}; {(cursor.y / 1000).toFixed(2)}) м</div>
+          {snapPreview && <div style={{ color: '#1f6fb2' }}>snap: {snapKindLabel(snapPreview.kind)} → {Math.round(snapPreview.x)}; {Math.round(snapPreview.y)}</div>}
+          {hoverWallInfo && (
+            <div style={{ color: '#b3541e' }}>
+              «{hoverWallInfo.w.name}»: от начала {hoverWallInfo.along} · от конца {Math.round(wallLen(hoverWallInfo.w) - hoverWallInfo.along)} · до оси {Math.round(hoverWallInfo.d)}
+            </div>
+          )}
+          {hoverWallInfo && <div style={{ color: '#55636f' }}>начало стены: {hoverWallInfo.w.x1}; {hoverWallInfo.w.y1}</div>}
+        </div>
+      )}
+      {p.tool === 'wall' && (
+        <div style={hudBox}>
+          <span>Стена: {hudStart}</span>
+          {wallDraft !== null && <span>{hudDims}</span>}
+          <label style={{ display: 'flex', gap: 4, alignItems: 'center' }}>Длина
+            <input style={hudNum} type="number" value={exactLen} placeholder="мм" onChange={(e) => setExactLen(e.target.value)} />
+          </label>
+          <label style={{ display: 'flex', gap: 4, alignItems: 'center' }}>Угол°
+            <input style={hudNum} type="number" value={exactAng} onChange={(e) => setExactAng(e.target.value)} />
+          </label>
+          <button className="btn mini primary" disabled={!wallDraft} onClick={commitExact}>Построить</button>
+          {wallDraft === null && hoverWallInfo !== null && (
+            <>
+              <select style={{ ...hudNum, width: 104 }} value={offRef} onChange={(e) => setOffRef(e.target.value as 'start' | 'end')}>
+                <option value="start">от начала</option>
+                <option value="end">от конца</option>
+              </select>
+              <input style={hudNum} type="number" value={offVal} placeholder="мм вдоль" onChange={(e) => setOffVal(e.target.value)} />
+              <button className="btn mini primary" onClick={placeStart}>Начать здесь</button>
+            </>
+          )}
+          <span style={{ opacity: 0.7 }}>0° вправо · 90° вниз · стрелки — нудж</span>
+        </div>
+      )}
       <div style={{ position: 'absolute', top: 10, right: 10, display: 'flex', flexDirection: 'column', gap: 6, zIndex: 5 }}>
         <button className="btn mini" style={ctrlBtn} title="Приблизить" onClick={() => { const r = ref.current!.getBoundingClientRect(); zoomAt(1.25, r.left + r.width / 2, r.top + r.height / 2); }}>＋</button>
         <button className="btn mini" style={ctrlBtn} title="Отдалить" onClick={() => { const r = ref.current!.getBoundingClientRect(); zoomAt(0.8, r.left + r.width / 2, r.top + r.height / 2); }}>－</button>
@@ -675,7 +889,7 @@ export default function PlanSvg(p: Props) {
         </div>
       )}
       <div style={{ ...chip, position: 'absolute', right: 10, bottom: 10 }}>1 px = {(1 / scale).toFixed(0)} мм{p.mono ? ' · Ч/Б' : ''} · {BUILD}</div>
-      <div style={{ ...chip, position: 'absolute', left: 10, bottom: 10, maxWidth: 'min(560px, 66%)', borderLeft: `3px solid ${msg?.bad ? '#c0392b' : '#1f6fb2'}`, color: msg?.bad ? '#c0392b' : '#33404d', fontWeight: msg?.bad ? 700 : 600, fontSize: 12.5 }}>
+      <div style={{ ...chip, position: 'absolute', left: 10, bottom: 10, maxWidth: 'min(560px, 66%)', borderLeft: '3px solid ' + (msg?.bad ? '#c0392b' : '#1f6fb2'), color: msg?.bad ? '#c0392b' : '#33404d', fontWeight: msg?.bad ? 700 : 600, fontSize: 12.5 }}>
         {msg ? msg.text : hint}
       </div>
       {empty && (

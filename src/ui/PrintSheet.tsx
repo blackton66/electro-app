@@ -1,30 +1,13 @@
 import { useMemo, useState } from 'react';
-import type { PlanData, Pt, Rect, Room } from '../model/types';
+import type { ElecPoint, PlanData, Pt, Rect, Room } from '../model/types';
 import { KIND_LABEL, circuitInfo, kindInfo } from '../model/constants';
 import { blockKinds, roomAreaM2 } from '../model/helpers';
-import { pointOnWallW, wallLen } from '../geometry/walls';
+import { pointOnWallW, projectOnWall, wallLen } from '../geometry/walls';
 import { roomRects } from '../geometry/rooms';
 import { calcAll } from '../calc/electric';
 
-const PRINT_CSS = `
-@media print {
-  body * { visibility: hidden !important; }
-  .print-root, .print-root * { visibility: visible !important; }
-  .print-root { position: absolute !important; left: 0; top: 0; width: 100%; background: #fff; padding: 0; }
-  .print-screen-bar { display: none !important; }
-  .print-page { box-shadow: none !important; margin: 0 !important; border: none !important; page-break-after: always; break-after: page; }
-  .print-page:last-child { page-break-after: auto; break-after: auto; }
-  @page { size: A4 portrait; margin: 12mm; }
-}
-.print-root { position: fixed; inset: 0; z-index: 80; background: #6b7280; overflow: auto; padding: 60px 16px 40px; }
-.print-screen-bar { position: fixed; top: 0; left: 0; right: 0; height: 48px; background: #1d2733; color: #fff; display: flex; align-items: center; gap: 10px; padding: 0 14px; z-index: 90; }
-.print-page { width: 190mm; min-height: 265mm; margin: 0 auto 18px; background: #fff; padding: 10mm; box-shadow: 0 8px 30px rgba(0,0,0,.35); }
-.print-h { font-size: 15px; font-weight: 700; border-bottom: 2px solid #c2622c; padding-bottom: 4px; margin-bottom: 6px; }
-.print-sub { font-size: 11px; color: #55636f; margin-bottom: 8px; }
-.print-tbl { width: 100%; border-collapse: collapse; font-size: 11px; }
-.print-tbl th, .print-tbl td { border: 1px solid #b9c6d2; padding: 4px 6px; text-align: left; }
-.print-tbl th { background: #f0f3f7; }
-`;
+const PRINT_CSS = `@media print { body * { visibility: hidden !important; } .print-root, .print-root * { visibility: visible !important; } .print-root { position: absolute !important; left: 0; top: 0; width: 100%; background: #fff; padding: 0; } .print-screen-bar { display: none !important; } .print-page { box-shadow: none !important; margin: 0 !important; border: none !important; page-break-after: always; break-after: page; } .print-page:last-child { page-break-after: auto; break-after: auto; } @page { size: A4 portrait; margin: 12mm; } } .print-root { position: fixed; inset: 0; z-index: 80; background: #6b7280; overflow: auto; padding: 60px 16px 40px; } .print-screen-bar { position: fixed; top: 0; left: 0; right: 0; height: 48px; background: #1d2733; color: #fff; display: flex; align-items: center; gap: 10px; padding: 0 14px; z-index: 90; flex-wrap: wrap; } .print-page { width: 190mm; min-height: 265mm; margin: 0 auto 18px; background: #fff; padding: 10mm; box-shadow: 0 8px 30px rgba(0,0,0,.35); } .print-h { font-size: 15px; font-weight: 700; border-bottom: 2px solid #c2622c; padding-bottom: 4px; margin-bottom: 6px; } .print-sub { font-size: 11px; color: #55636f; margin-bottom: 8px; } .print-tbl { width: 100%; border-collapse: collapse; font-size: 11px; } .print-tbl th, .print-tbl td { border: 1px solid #b9c6d2; padding: 4px 6px; text-align: left; } .print-tbl th { background: #f0f3f7; }`;
+const DIM = '#0c6e5f';
 
 interface Bounds { x: number; y: number; w: number; h: number; }
 const rectsBounds = (rs: Rect[]): Bounds => {
@@ -44,7 +27,39 @@ function Sym({ kind, keys, s }: { kind: string; keys: number; s: number }) {
   return (<g><path d={`M 0 ${-s} L ${s} 0 L 0 ${s} L ${-s} 0 Z`} {...st} /><circle r={s * 0.22} fill="#000" /></g>);
 }
 
-function Sheet({ title, sub, b, data, showLabels }: { title: string; sub: string; b: Bounds; data: PlanData; showLabels: boolean }) {
+/* Монтажный размер точки: вдоль стены от её начала (мм) либо координаты X/Y. */
+function DimsFor({ d, data, s, fs }: { d: ElecPoint; data: PlanData; s: number; fs: number }) {
+  const w = d.wallId ? data.walls.find((q) => q.id === d.wallId) : undefined;
+  if (w) {
+    const L = wallLen(w) || 1;
+    const along = Math.max(0, Math.min(projectOnWall(w, d.x, d.y), L));
+    const horiz = Math.abs(w.y1 - w.y2) < 1;
+    const off = w.thickness / 2 + s * 9;
+    const room = data.rooms.find((r) => r.id === d.roomId);
+    const inRoom = (qx: number, qy: number) => !!room && roomRects(room).some((q) => qx >= q.x && qx <= q.x + q.w && qy >= q.y && qy <= q.y + q.h);
+    const side = inRoom(d.x + (horiz ? 0 : off), d.y + (horiz ? off : 0)) ? -1 : 1;
+    const ox = horiz ? 0 : off * side;
+    const oy = horiz ? off * side : 0;
+    const t = along / L;
+    const ax = w.x1 + (w.x2 - w.x1) * t + ox;
+    const ay = w.y1 + (w.y2 - w.y1) * t + oy;
+    const sx = w.x1 + ox, sy = w.y1 + oy;
+    const tk = s * 0.7;
+    const tick = horiz ? { x: 0, y: tk } : { x: tk, y: 0 };
+    return (
+      <g>
+        <line x1={d.x} y1={d.y} x2={ax} y2={ay} stroke={DIM} strokeWidth={s * 0.1} strokeDasharray={`${s * 0.5} ${s * 0.5}`} />
+        <line x1={sx} y1={sy} x2={ax} y2={ay} stroke={DIM} strokeWidth={s * 0.14} />
+        <line x1={sx - tick.x} y1={sy - tick.y} x2={sx + tick.x} y2={sy + tick.y} stroke={DIM} strokeWidth={s * 0.2} />
+        <line x1={ax - tick.x} y1={ay - tick.y} x2={ax + tick.x} y2={ay + tick.y} stroke={DIM} strokeWidth={s * 0.2} />
+        <text x={(sx + ax) / 2 + (horiz ? 0 : -s * 0.8)} y={(sy + ay) / 2 + (horiz ? -s * 0.8 : s * 1.1)} fontSize={fs * 0.8} fill={DIM} fontWeight={700} textAnchor="middle">{Math.round(along)}</text>
+      </g>
+    );
+  }
+  return <text x={d.x + s * 1.4} y={d.y + s * 2.4} fontSize={fs * 0.8} fill={DIM} fontWeight={700}>X {Math.round(d.x)} · Y {Math.round(d.y)}</text>;
+}
+
+function Sheet({ title, sub, b, data, showLabels, showDims }: { title: string; sub: string; b: Bounds; data: PlanData; showLabels: boolean; showDims: boolean }) {
   const s = Math.max(b.w, b.h) * 0.009;
   const fs = Math.max(b.w, b.h) * 0.014;
   const walls = data.walls.filter((w) => overlaps(b, { x: Math.min(w.x1, w.x2) - w.thickness, y: Math.min(w.y1, w.y2) - w.thickness, w: Math.abs(w.x2 - w.x1) + w.thickness * 2, h: Math.abs(w.y2 - w.y1) + w.thickness * 2 }));
@@ -68,12 +83,13 @@ function Sheet({ title, sub, b, data, showLabels }: { title: string; sub: string
           return (
             <g key={w.id}>
               {segsW.map((q, i) => { const a = pointOnWallW(w, q.a), c = pointOnWallW(w, q.b); return <line key={i} x1={a.x} y1={a.y} x2={c.x} y2={c.y} stroke={w.type === 'bearing' ? '#2b3a4a' : '#7b8794'} strokeWidth={w.thickness} strokeLinecap="square" />; })}
-              {ops.map((o, i) => { const a = pointOnWallW(w, o.a), c = pointOnWallW(w, o.b); return <line key={'o' + i} x1={a.x} y1={a.y} x2={c.x} y2={c.y} stroke={o.kind === 'door' ? '#fff' : '#fff'} strokeWidth={w.thickness * 0.9} />; })}
+              {ops.map((o, i) => { const a = pointOnWallW(w, o.a), c = pointOnWallW(w, o.b); return <line key={'o' + i} x1={a.x} y1={a.y} x2={c.x} y2={c.y} stroke="#fff" strokeWidth={w.thickness * 0.9} />; })}
               {ops.map((o, i) => { const a = pointOnWallW(w, o.a), c = pointOnWallW(w, o.b); return <line key={'d' + i} x1={a.x} y1={a.y} x2={c.x} y2={c.y} stroke="#000" strokeWidth={s * 0.25} strokeDasharray={o.kind === 'door' ? `${s} ${s * 0.6}` : undefined} />; })}
             </g>
           );
         })}
         {segs.map((sg) => (<polyline key={sg.id} points={sg.path.map((q: Pt) => `${q.x},${q.y}`).join(' ')} fill="none" stroke="#000" strokeWidth={s * 0.16} opacity={0.75} />))}
+        {showDims && pts.map((d) => (<DimsFor key={'dm' + d.id} d={d} data={data} s={s} fs={fs} />))}
         {pts.map((p) => {
           const kinds = blockKinds(p);
           const n = kinds.length;
@@ -99,6 +115,7 @@ export default function PrintSheet({ data, project, address, onClose }: { data: 
   const [perRoom, setPerRoom] = useState(true);
   const [labels, setLabels] = useState(true);
   const [spec, setSpec] = useState(true);
+  const [dims, setDims] = useState(true);
   const calcs = useMemo(() => calcAll(data), [data]);
   const all = useMemo(() => {
     const rs: Rect[] = [];
@@ -109,6 +126,8 @@ export default function PrintSheet({ data, project, address, onClose }: { data: 
   }, [data]);
   const rooms: Room[] = data.rooms;
   const totalM = calcs.reduce((s, c) => s + c.meters, 0);
+  const sAll = all.w * 0.007;
+  const fsAll = all.w * 0.014;
   const legend: { k: string; t: string }[] = [
     { k: 'socket', t: 'Розетка силовая' }, { k: 'weak', t: 'Слаботочная розетка' }, { k: 'switch', t: 'Выключатель (число лучей = клавиши)' },
     { k: 'light', t: 'Светильник потолочный' }, { k: 'bra', t: 'Бра настенное' }, { k: 'junction', t: 'Коробка распаячная (сварка)' }, { k: 'panel', t: 'Щит' },
@@ -120,22 +139,23 @@ export default function PrintSheet({ data, project, address, onClose }: { data: 
         <b>Печать проекта</b>
         <label style={{ display: 'flex', gap: 6, alignItems: 'center', color: '#fff', fontSize: 13 }}><input type="checkbox" checked={perRoom} onChange={(e) => setPerRoom(e.target.checked)} />лист на каждую комнату</label>
         <label style={{ display: 'flex', gap: 6, alignItems: 'center', color: '#fff', fontSize: 13 }}><input type="checkbox" checked={labels} onChange={(e) => setLabels(e.target.checked)} />подписи точек</label>
+        <label style={{ display: 'flex', gap: 6, alignItems: 'center', color: '#fff', fontSize: 13 }}><input type="checkbox" checked={dims} onChange={(e) => setDims(e.target.checked)} />размеры точек</label>
         <label style={{ display: 'flex', gap: 6, alignItems: 'center', color: '#fff', fontSize: 13 }}><input type="checkbox" checked={spec} onChange={(e) => setSpec(e.target.checked)} />спецификация</label>
         <span style={{ flex: 1 }} />
         <button className="btn primary" onClick={() => window.print()}>Печать / PDF</button>
         <button className="btn" onClick={onClose}>Закрыть</button>
       </div>
-
       <div className="print-page">
         <div className="print-h">{project} — план электроснабжения</div>
-        <div className="print-sub">{address ? address + ' · ' : ''}{new Date().toLocaleDateString('ru-RU')} · линий: {data.circuits.length} · точек: {data.points.length} · коробок: {data.points.filter((p) => p.kind === 'junction').length} · кабеля: {totalM} м</div>
+        <div className="print-sub">{address ? address + ' · ' : ''}{new Date().toLocaleDateString('ru-RU')} · линий: {data.circuits.length} · точек: {data.points.length} · коробок: {data.points.filter((p) => p.kind === 'junction').length} · кабеля: {totalM} м{dims ? ' · размеры точек в мм от начала стены' : ''}</div>
         <svg viewBox={`${all.x} ${all.y} ${all.w} ${all.h}`} width="100%" style={{ display: 'block', border: '1px solid #d5dde6' }} preserveAspectRatio="xMidYMid meet">
           <rect x={all.x} y={all.y} width={all.w} height={all.h} fill="#fff" />
           {data.rooms.map((r) => (<path key={r.id} d={roomRects(r).map((q) => `M${q.x} ${q.y}h${q.w}v${q.h}h${-q.w}Z`).join('')} fill="#f4f6f9" />))}
           {data.walls.map((w) => (<line key={w.id} x1={w.x1} y1={w.y1} x2={w.x2} y2={w.y2} stroke={w.type === 'bearing' ? '#2b3a4a' : '#7b8794'} strokeWidth={w.thickness} strokeLinecap="square" />))}
           {(data.routing?.segments ?? []).map((sg) => (<polyline key={sg.id} points={sg.path.map((q) => `${q.x},${q.y}`).join(' ')} fill="none" stroke="#000" strokeWidth={all.w * 0.0012} opacity={0.7} />))}
+          {dims && data.points.map((d) => (<DimsFor key={'dm' + d.id} d={d} data={data} s={sAll} fs={fsAll} />))}
           {data.points.map((p) => {
-            const kinds = blockKinds(p); const n = kinds.length; const s = all.w * 0.007; const step = s * 2.1;
+            const kinds = blockKinds(p); const n = kinds.length; const s = sAll; const step = s * 2.1;
             const w = p.wallId ? data.walls.find((q) => q.id === p.wallId) : undefined;
             const ang = w ? (Math.atan2(w.y2 - w.y1, w.x2 - w.x1) * 180) / Math.PI : 0;
             return (<g key={p.id} transform={`translate(${p.x} ${p.y})${w ? ` rotate(${ang})` : ''}`}>{kinds.map((k, i) => (<g key={i} transform={`translate(${i * step - ((n - 1) * step) / 2} 0)`}><Sym kind={k} keys={p.postKeys?.[i] ?? 1} s={s} /></g>))}</g>);
@@ -151,13 +171,12 @@ export default function PrintSheet({ data, project, address, onClose }: { data: 
             </div>
           ))}
           <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 11 }}><svg width="26" height="10"><line x1="0" y1="5" x2="26" y2="5" stroke="#000" strokeWidth="1.5" /></svg>трасса кабеля</div>
+          {dims && <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 11, color: DIM }}><svg width="26" height="10"><line x1="0" y1="5" x2="26" y2="5" stroke={DIM} strokeWidth="1.5" /></svg>размер точки от начала стены, мм</div>}
         </div>
       </div>
-
       {perRoom && rooms.map((r) => (
-        <Sheet key={r.id} title={`${project} — ${r.name}`} sub={`${KIND_LABEL[r.kind ?? 'living']} · ${roomAreaM2(r).toFixed(1)} м² · потолок ${r.heightMm} мм · точек в зоне: ${data.points.filter((p) => p.roomId === r.id).length}`} b={pad(rectsBounds(roomRects(r)), 700)} data={data} showLabels={labels} />
+        <Sheet key={r.id} title={`${project} — ${r.name}`} sub={`${KIND_LABEL[r.kind ?? 'living']} · ${roomAreaM2(r).toFixed(1)} м² · потолок ${r.heightMm} мм · точек в зоне: ${data.points.filter((p) => p.roomId === r.id).length}`} b={pad(rectsBounds(roomRects(r)), 700)} data={data} showLabels={labels} showDims={dims} />
       ))}
-
       {spec && (
         <div className="print-page">
           <div className="print-h">{project} — спецификация линий</div>
@@ -173,6 +192,30 @@ export default function PrintSheet({ data, project, address, onClose }: { data: 
                   <td>{c.planMeters}</td><td>{c.dropMeters}</td><td><b>{c.meters}</b></td>
                 </tr>
               ))}
+            </tbody>
+          </table>
+          <div className="print-h" style={{ marginTop: 14, fontSize: 13 }}>Привязки точек (монтажные размеры, мм)</div>
+          <table className="print-tbl">
+            <thead><tr><th>Точка</th><th>Тип</th><th>Помещение</th><th>Стена</th><th>От начала стены</th><th>От конца стены</th><th>X</th><th>Y</th><th>Высота</th></tr></thead>
+            <tbody>
+              {data.points.filter((pp) => pp.kind !== 'junction').map((pp) => {
+                const w = pp.wallId ? data.walls.find((q) => q.id === pp.wallId) : undefined;
+                const L = w ? wallLen(w) : 0;
+                const along = w ? Math.max(0, Math.min(projectOnWall(w, pp.x, pp.y), L)) : 0;
+                return (
+                  <tr key={pp.id}>
+                    <td>{pp.name}</td>
+                    <td>{kindInfo(pp.kind).label}</td>
+                    <td>{data.rooms.find((r) => r.id === pp.roomId)?.name ?? '—'}</td>
+                    <td>{w?.name ?? '—'}</td>
+                    <td>{w ? Math.round(along) : '—'}</td>
+                    <td>{w ? Math.round(L - along) : '—'}</td>
+                    <td>{Math.round(pp.x)}</td>
+                    <td>{Math.round(pp.y)}</td>
+                    <td>{pp.heightMm}</td>
+                  </tr>
+                );
+              })}
             </tbody>
           </table>
           <div className="print-h" style={{ marginTop: 14, fontSize: 13 }}>Точки по помещениям</div>

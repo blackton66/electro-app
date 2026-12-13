@@ -20,6 +20,7 @@ function normalizePanel(p: PanelConfig | undefined): PanelConfig | undefined {
       ma: Math.max(0, Number(d.ma) || 0),
       circuitId: String(d.circuitId ?? ''), groupId: String(d.groupId ?? ''), note: String(d.note ?? ''),
       icon: String(d.icon ?? ''),
+      manualAmps: Boolean(d.manualAmps), managed: d.managed !== false,
     })),
   }));
   return {
@@ -31,6 +32,7 @@ function normalizePanel(p: PanelConfig | undefined): PanelConfig | undefined {
     labelFont: Math.min(14, Math.max(5, Number(p.labelFont) || 7)),
     labelCable: p.labelCable !== false, labelLoad: p.labelLoad !== false,
     updatedAt: Number(p.updatedAt) || Date.now(),
+    autoSync: p.autoSync !== false, sig: String(p.sig ?? ''), syncedAt: Number(p.syncedAt) || 0,
   };
 }
 
@@ -57,7 +59,6 @@ export function normalizePlanData(d: Partial<PlanData> | undefined): PlanData {
     type: w.type === 'bearing' ? 'bearing' : 'partition',
     thickness: Math.max(40, Math.round(Number(w.thickness) || 100)),
   }));
-  // сварка стыков до привязки точек — иначе точки останутся на старых осях
   const walls: Wall[] = weldWalls(raw, 40);
   if (rooms.length === 0 && walls.length > 0) rooms = autoRooms(walls, settings.ceilingMm, settings.minRoomAreaM2);
 

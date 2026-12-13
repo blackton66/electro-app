@@ -2,20 +2,20 @@ import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import type { Circuit, CircuitType, ElecPoint, Link, Opening, OpeningKind, PointKind, ProjectFile, ProjectSettings, Pt, Room, RoomKind, RouteMode, Tool, Wall, WallType } from '../model/types';
 import { BREAKER_OPTIONS, CIRCUIT_TYPES, KIND_LABEL, POINT_KINDS, ROOM_KINDS, ROUTE_MODES, ROUTE_OFFSETS, WALL_PRESETS, circuitColor, circuitInfo, kindInfo, roomColor, routeModeInfo } from '../model/constants';
 import { blockKinds, blockPosts, isBlockKind, isSwitchPoint, newId, resizeKeys, roomAreaM2 } from '../model/helpers';
-import { bindToWalls, movePointSmart, rebindPoints, wallLen } from '../geometry/walls';
+import { bindToWalls, innerSpan, movePointSmart, rebindPoints, setWallAngleDeg, setWallAxisLen, setWallInnerLen, setWallStart, wallAngleDeg, wallLen } from '../geometry/walls';
 import { snapJunction, snapLightToCenter } from '../geometry/snap';
-import { reconcileRooms, rectsInterArea, roomAtPoint, roomsNearPoint, splitRoomsByWall } from '../geometry/rooms';
+import { reconcileRooms, rectsInterArea, roomAtPoint, roomRects, roomsNearPoint, splitRoomsByWall } from '../geometry/rooms';
 import { buildRouting, switchPostIndexes } from '../geometry/routing';
 import { calcAll } from '../calc/electric';
 import { useAppStore } from '../state/store';
 import PlanSvg, { type LabelFilter } from '../ui/PlanSvg';
 import PrintSheet from '../ui/PrintSheet';
+import NumInput from '../ui/NumInput';
 import Calc from './Calc';
 import PanelBoard from './PanelBoard';
 
 const DEFAULT_BUNDLE_GAP = 20;
 const DEFAULT_LINE_WIDTH = 1.5;
-const num = (v: string) => { const n = Number(v); return Number.isFinite(n) ? n : 0; };
 const isTransit = (w: string) => w.includes('трасса идёт через');
 function fillKinds(src: PointKind[], n: number, def: PointKind): PointKind[] { const out = src.slice(0, n); while (out.length < n) out.push(def); return out; }
 function fillStr(src: string[], n: number): string[] { const out = src.slice(0, n); while (out.length < n) out.push(''); return out; }
@@ -40,10 +40,11 @@ function Sec({ title, open, onToggle, count, children }: { title: string; open: 
   );
 }
 const HELP: { t: string; rows: [string, string][] }[] = [
-  { t: 'Инструменты', rows: [['Выбор', 'клик — выделить; тянуть точку/зону/стену/проём — переместить'], ['Стена', 'клик — начало, клик — конец; Shift — свободный угол'], ['Дверь / Окно', 'клик по стене: дверь 900 (трасса проходит), окно 1400'], ['Зона', 'клик внутри контура — зона из стен; протяжка — ручная зона'], ['Светильник', 'липнет к центру комнаты'], ['Коробка', 'липнет к углу (200 мм от двух стен) или над розеткой/выключателем']] },
+  { t: 'Инструменты', rows: [['Выбор', 'клик — выделить; тянуть (>5 px) — переместить'], ['Стена', 'клик — начало, клик/Enter — конец; стрелки — нудж; HUD — точная длина и угол'], ['Дверь / Окно', 'клик по стене: дверь 900 (трасса проходит), окно 1400'], ['Зона', 'клик внутри контура — зона из стен; протяжка — ручная зона'], ['Светильник', 'липнет к центру комнаты'], ['Коробка', 'липнет к углу (200 мм от двух стен) или над розеткой/выключателем']] },
+  { t: 'Размеры стен', rows: [['Просвет (внутр.)', 'длина по осям минус половины толщин стен на концах = внутренний размер помещения'], ['Длина по осям', 'геометрическая длина оси стены'], ['Угол', '0° → вправо, 90° → вниз; правка поворачивает конец вокруг начала']] },
+  { t: 'Привязки точек', rows: [['Размеры точек', 'зелёные размерные линии: от начала стены до точки (мм) или X/Y для свободных точек'], ['Отключение', 'галка «Размеры/привязки точек» в разделе «Вид и кабели»'], ['Печать', 'на листах плана размеры точек печатаются (галка «размеры точек» в окне печати) + таблица привязок']] },
   { t: 'Видимость', rows: [['Глаз у линии', 'скрыть трассу линии; точки скрываются вместе с ней, если включена опция'], ['Изолировать', 'оставить только выделенную линию'], ['Типы точек', 'отдельные переключатели: розетки, выключатели, свет, бра, щиты, коробки, слаботочка'], ['Показать всё', 'сброс всех скрытий']] },
-  { t: 'Обозначения коробок', rows: [['КР-Р', 'ромб с точкой — розеточная коробка'], ['КР-О', 'ромб с крестом — коробка освещения'], ['КР-С', 'ромб с чертой — слаботочная коробка']] },
-  { t: 'Клавиши', rows: [['Esc', 'сброс инструмента / отмена трассы'], ['Enter', 'завершить стену / сохранить трассу'], ['Ctrl+Z', 'отменить'], ['Ctrl+S', 'сохранить'], ['Delete', 'удалить выделенное'], ['Пробел / СКМ', 'панорама'], ['Колесо', 'масштаб']] },
+  { t: 'Клавиши', rows: [['Esc', 'сброс инструмента / отмена трассы'], ['Enter', 'завершить стену / сохранить трассу'], ['Стрелки', 'нудж конца стены 10 мм (Shift 100)'], ['Ctrl+Z', 'отменить'], ['Ctrl+S', 'сохранить'], ['Delete', 'удалить выделенное'], ['Пробел / СКМ', 'панорама'], ['Колесо', 'масштаб']] },
 ];
 
 export default function Editor() {
@@ -69,6 +70,7 @@ export default function Editor() {
   const [showBundles, setShowBundles] = useState(true);
   const [showGrid, setShowGrid] = useState(true);
   const [showZones, setShowZones] = useState(true);
+  const [showPointDims, setShowPointDims] = useState(true);
   const [mono, setMono] = useState(false);
   const [helpOpen, setHelpOpen] = useState(false);
   const [printOpen, setPrintOpen] = useState(false);
@@ -101,6 +103,10 @@ export default function Editor() {
   }));
   const patchWall = (id: string, patch: Partial<Wall>) => updateCurrent((p) => {
     const walls = p.data.walls.map((w) => (w.id === id ? { ...w, ...patch } : w));
+    return { ...p, data: { ...p.data, walls, points: rebindPoints(p.data.points, walls) } };
+  });
+  const patchWallsFn = (fn: (walls: Wall[]) => Wall[]) => updateCurrent((p) => {
+    const walls = fn(p.data.walls);
     return { ...p, data: { ...p.data, walls, points: rebindPoints(p.data.points, walls) } };
   });
   const patchOpening = (id: string, patch: Partial<Opening>) => updateCurrent((p) => ({ ...p, data: { ...p.data, openings: p.data.openings.map((o) => (o.id === id ? { ...o, ...patch } : o)) } }));
@@ -174,7 +180,7 @@ export default function Editor() {
       }
       const near = roomsNearPoint(p.data.rooms, pxv, pyv, 150);
       const pt: ElecPoint = {
-        id, kind: k, name: `${info.label} ${p.data.points.filter((q) => q.kind === k).length + 1}`,
+        id, kind: k, name: info.label + ' ' + (p.data.points.filter((q) => q.kind === k).length + 1),
         x: pxv, y: pyv, powerW: info.power, heightMm: k === 'junction' ? p.data.settings.ceilingMm : info.height,
         circuitId: sel?.type === 'circuit' ? sel.id : '', switchId: '', switchPost: 0, key: 1,
         posts: 1, postKeys: [1], postKinds: [k], postCircuits: [''], auto: false,
@@ -233,12 +239,12 @@ export default function Editor() {
   const sig = useMemo(() => {
     const d = current?.data;
     if (!d) return '';
-    const pts = d.points.filter((p) => !(p.kind === 'junction' && p.auto)).map((p) => `${p.id}:${p.x}:${p.y}:${p.circuitId}:${p.roomId}:${p.switchId}:${p.key}:${p.posts}:${p.heightMm}:${(p.postCircuits ?? []).join(',')}`).join('|');
-    const wl = d.walls.map((w) => `${w.id}:${w.x1}:${w.y1}:${w.x2}:${w.y2}:${w.thickness}`).join('|');
-    const op = d.openings.map((o) => `${o.id}:${o.wallId}:${o.along}:${o.width}:${o.kind}`).join('|');
-    const rm = d.rooms.map((r) => `${r.id}:${r.x}:${r.y}:${r.w}:${r.h}:${r.heightMm}`).join('|');
-    const cs = d.circuits.map((c) => `${c.id}:${c.type}:${c.panelId}`).join('|');
-    const ml = d.links.filter((l) => l.manual).map((l) => `${l.id}:${l.fromId}:${l.toId}:${l.circuitId}:${(l.path ?? []).map((q) => q.x + ',' + q.y).join(';')}`).join('|');
+    const pts = d.points.filter((p) => !(p.kind === 'junction' && p.auto)).map((p) => [p.id, p.x, p.y, p.circuitId, p.roomId, p.switchId, p.key, p.posts, p.heightMm, (p.postCircuits ?? []).join(',')].join(':')).join('|');
+    const wl = d.walls.map((w) => [w.id, w.x1, w.y1, w.x2, w.y2, w.thickness].join(':')).join('|');
+    const op = d.openings.map((o) => [o.id, o.wallId, o.along, o.width, o.kind].join(':')).join('|');
+    const rm = d.rooms.map((r) => [r.id, r.x, r.y, r.w, r.h, r.heightMm].join(':')).join('|');
+    const cs = d.circuits.map((c) => [c.id, c.type, c.panelId].join(':')).join('|');
+    const ml = d.links.filter((l) => l.manual).map((l) => [l.id, l.fromId, l.toId, l.circuitId, (l.path ?? []).map((q) => q.x + ',' + q.y).join(';')].join(':')).join('|');
     const s = d.settings;
     return [pts, wl, op, rm, cs, ml, s.routeMode, s.maxBoxCables, s.wallOffsetMm, s.ceilingMm].join('#');
   }, [current]);
@@ -313,6 +319,12 @@ export default function Editor() {
     const cnt = (k: PointKind) => pts.filter((x) => x.kind === k).reduce((s, x) => s + (k === 'socket' || k === 'switch' || k === 'weak' ? blockPosts(x) : 1), 0);
     return { socket: cnt('socket'), switch: cnt('switch'), light: cnt('light') + cnt('bra') };
   };
+  const selRoomBB = selRoom ? (() => {
+    const rs = roomRects(selRoom);
+    const x1 = Math.min(...rs.map((q) => q.x)), y1 = Math.min(...rs.map((q) => q.y));
+    const x2 = Math.max(...rs.map((q) => q.x + q.w)), y2 = Math.max(...rs.map((q) => q.y + q.h));
+    return { w: x2 - x1, h: y2 - y1 };
+  })() : null;
 
   return (
     <div className="editor">
@@ -326,7 +338,7 @@ export default function Editor() {
         <button className="btn primary" onClick={recalc}>Рассчитать трассы</button>
         <button className="btn" onClick={() => setPrintOpen(true)}>Печать плана</button>
         <button className="btn" onClick={() => setView('panel')}>Щит</button>
-        <button className="btn" onClick={() => setView('calc')}>Расчёты и смета{warnCount ? ` (${warnCount})` : ''}</button>
+        <button className="btn" onClick={() => setView('calc')}>Расчёты и смета{warnCount ? ' (' + warnCount + ')' : ''}</button>
         <button className="btn" onClick={() => void saveCurrent()}>Сохранить</button>
       </div>
       <div className="editor-body">
@@ -339,7 +351,7 @@ export default function Editor() {
             <button className={tool === 'room' ? 'btn tool active' : 'btn tool'} onClick={() => setTool('room')}>Зона комнаты</button>
           </Sec>
 
-          <Sec title="Трассировка" open={openSec.route} onToggle={() => tog('route')} count={warnCount ? `⚠ ${warnCount}` : `${current.data.routing?.segments.length ?? 0}`}>
+          <Sec title="Трассировка" open={openSec.route} onToggle={() => tog('route')} count={warnCount ? '⚠ ' + warnCount : String(current.data.routing?.segments.length ?? 0)}>
             {ROUTE_MODES.map((m) => (
               <button key={m.mode} className={current.data.settings.routeMode === m.mode ? 'btn tool active' : 'btn tool'} onClick={() => patchSettings({ routeMode: m.mode as RouteMode })}>
                 <span className="dot" style={{ background: m.mode === 'boxes' ? '#16a085' : m.mode === 'direct' ? '#2980b9' : '#8e44ad' }} />{m.label}
@@ -353,8 +365,8 @@ export default function Editor() {
             </label>
             <label className="check"><input type="checkbox" checked={autoRecalc} onChange={(e) => setAutoRecalc(e.target.checked)} />Автопересчёт при правках</label>
             <label className="check"><input type="checkbox" checked={showTransit} onChange={(e) => patchSettings({ warnTransit: e.target.checked })} />Предупреждать о транзите через чужую коробку</label>
-            <label>Кабелей в коробке<input type="number" min={3} max={6} value={current.data.settings.maxBoxCables} onChange={(e) => patchSettings({ maxBoxCables: Math.min(6, Math.max(3, num(e.target.value) || 4)) })} /></label>
-            <label>Запас кабеля, %<input type="number" value={current.data.settings.reservePercent} onChange={(e) => patchSettings({ reservePercent: Math.max(0, num(e.target.value)) })} /></label>
+            <label>Кабелей в коробке<NumInput value={current.data.settings.maxBoxCables} min={3} max={6} integer onCommit={(v) => patchSettings({ maxBoxCables: v })} /></label>
+            <label>Запас кабеля, %<NumInput value={current.data.settings.reservePercent} min={0} onCommit={(v) => patchSettings({ reservePercent: v })} /></label>
             <button className="btn" onClick={freezeBoxes} disabled={autoBoxCount === 0}>Закрепить автокоробки ({autoBoxCount})</button>
             <button className="btn danger" onClick={clearRoutes}>Сбросить трассы</button>
             {orphanLinks > 0 && <button className="btn" onClick={dropOrphanLinks}>Удалить связи без линии ({orphanLinks})</button>}
@@ -367,13 +379,14 @@ export default function Editor() {
                   onClick={() => patchSettings({ newWallType: w.type, newWallThicknessMm: w.thickness })}>{w.label}</button>
               ))}
             </div>
-            <label>Толщина, мм<input type="number" min={40} max={600} value={current.data.settings.newWallThicknessMm} onChange={(e) => patchSettings({ newWallThicknessMm: Math.max(40, num(e.target.value) || 100) })} /></label>
+            <label>Толщина новой, мм<NumInput value={current.data.settings.newWallThicknessMm} min={40} max={600} integer onCommit={(v) => patchSettings({ newWallThicknessMm: v })} /></label>
             <label>Тип
               <select value={current.data.settings.newWallType} onChange={(e) => patchSettings({ newWallType: e.target.value as WallType })}>
                 <option value="partition">перегородка</option>
                 <option value="bearing">несущая</option>
               </select>
             </label>
+            <div className="muted small">Рисуйте стену: HUD вверху показывает привязку старта, ось/просвет/угол; поля «Длина + Угол» строят точно; стрелки — нудж 10 мм (Shift 100); Enter или двойной клик — завершить.</div>
           </Sec>
 
           <Sec title="Точки" open={openSec.points} onToggle={() => tog('points')} count={String(current.data.points.length)}>
@@ -383,10 +396,10 @@ export default function Editor() {
               </button>
             ))}
             <label className="check"><input type="checkbox" checked={current.data.settings.snapCenter !== false} onChange={(e) => patchSettings({ snapCenter: e.target.checked })} />Светильник — в центр комнаты</label>
-            <div className="muted small">{selCircuit ? `Новые точки получат линию «${selCircuit.name}».` : 'Выделите линию — новые точки сразу получат её.'}</div>
+            <div className="muted small">{selCircuit ? 'Новые точки получат линию «' + selCircuit.name + '».' : 'Выделите линию — новые точки сразу получат её.'}</div>
           </Sec>
 
-          <Sec title="Линии и видимость" open={openSec.lines} onToggle={() => tog('lines')} count={hiddenCircuits.length ? `${current.data.circuits.length} · скрыто ${hiddenCircuits.length}` : String(current.data.circuits.length)}>
+          <Sec title="Линии и видимость" open={openSec.lines} onToggle={() => tog('lines')} count={hiddenCircuits.length ? current.data.circuits.length + ' · скрыто ' + hiddenCircuits.length : String(current.data.circuits.length)}>
             {current.data.circuits.length === 0 && (
               <div style={{ background: '#fdeeec', border: '1px solid #e0b4b4', borderRadius: 6, padding: 8, marginBottom: 8 }}>
                 <div className="small">Линий нет: автотрассы не строятся. Создайте линию, назначьте щит, затем назначьте линию точкам.</div>
@@ -413,7 +426,7 @@ export default function Editor() {
               const info = circuitInfo(cType);
               const id = newId();
               updateCurrent((p) => {
-                const c: Circuit = { id, name: cName.trim() || `Линия ${p.data.circuits.length + 1}`, type: cType, panelId: panels[0]?.id ?? '', ks: info.ks, rcd: info.rcd, cableType: info.weak ? 'UTP cat5e' : '', breakerA: null };
+                const c: Circuit = { id, name: cName.trim() || 'Линия ' + (p.data.circuits.length + 1), type: cType, panelId: panels[0]?.id ?? '', ks: info.ks, rcd: info.rcd, cableType: info.weak ? 'UTP cat5e' : '', breakerA: null };
                 return { ...p, data: { ...p.data, circuits: [...p.data.circuits, c] } };
               });
               setSel({ type: 'circuit', id });
@@ -421,9 +434,10 @@ export default function Editor() {
             }}>Добавить линию</button>
           </Sec>
 
-          <Sec title="Вид и кабели" open={openSec.view} onToggle={() => tog('view')} count={hiddenTotal ? `скрыто ${hiddenTotal}` : undefined}>
+          <Sec title="Вид и кабели" open={openSec.view} onToggle={() => tog('view')} count={hiddenTotal ? 'скрыто ' + hiddenTotal : undefined}>
             <label className="check"><input type="checkbox" checked={showRouting} onChange={(e) => setShowRouting(e.target.checked)} />Показывать трассы</label>
             <label className="check"><input type="checkbox" checked={hidePointsWithCircuit} onChange={(e) => setHidePointsWithCircuit(e.target.checked)} />Скрывать точки скрытых линий</label>
+            <label className="check"><input type="checkbox" checked={showPointDims} onChange={(e) => setShowPointDims(e.target.checked)} />Размеры/привязки точек (мм от начала стены, X/Y)</label>
             <div className="tool-caption" style={{ marginTop: 6 }}>Видимость типов точек</div>
             {POINT_KINDS.map((k) => (
               <label key={k.kind} className="check">
@@ -450,13 +464,13 @@ export default function Editor() {
             <label>Разнос кабелей, мм: {bundleGap}<input type="range" min={0} max={200} step={0.5} value={bundleGap} onChange={(e) => setBundleGap(Number(e.target.value))} /></label>
             <label>Толщина линии, px: {lineWidth}<input type="range" min={0.5} max={6} step={0.5} value={lineWidth} onChange={(e) => setLineWidth(Number(e.target.value))} /></label>
             <button className="btn mini" onClick={() => { setBundleGap(DEFAULT_BUNDLE_GAP); setLineWidth(DEFAULT_LINE_WIDTH); }}>Штатный вид: {DEFAULT_BUNDLE_GAP} мм / {DEFAULT_LINE_WIDTH} px</button>
-            <div className="muted small">Коробки: ромб с точкой — розетки (КР-Р), с крестом — освещение (КР-О), с чертой — слаботочка (КР-С).</div>
+            <div className="muted small">Коробки: ромб с точкой — розетки (КР-Р), с крестом — освещение (КР-О), с чертой — слаботочка (КР-С). Размеры точек: зелёная линия с засечками = мм от начала стены; для свободных точек — X/Y от начала координат.</div>
           </Sec>
 
           <Sec title="Параметры объекта" open={openSec.obj} onToggle={() => tog('obj')}>
-            <label>Потолок, мм<input type="number" value={current.data.settings.ceilingMm} onChange={(e) => patchSettings({ ceilingMm: Math.max(2000, num(e.target.value) || 2700) })} /></label>
-            <label>Напряжение, В<input type="number" value={current.data.settings.voltage} onChange={(e) => patchSettings({ voltage: Math.max(100, num(e.target.value) || 230) })} /></label>
-            <label>Мин. площадь зоны, м²<input type="number" step="0.1" value={current.data.settings.minRoomAreaM2} onChange={(e) => patchSettings({ minRoomAreaM2: Math.min(20, Math.max(0.3, num(e.target.value) || 1.5)) })} /></label>
+            <label>Потолок, мм<NumInput value={current.data.settings.ceilingMm} min={2000} integer onCommit={(v) => patchSettings({ ceilingMm: v })} /></label>
+            <label>Напряжение, В<NumInput value={current.data.settings.voltage} min={100} integer onCommit={(v) => patchSettings({ voltage: v })} /></label>
+            <label>Мин. площадь зоны, м²<NumInput value={current.data.settings.minRoomAreaM2} min={0.3} max={20} step={0.1} onCommit={(v) => patchSettings({ minRoomAreaM2: v })} /></label>
           </Sec>
         </div>
         <PlanSvg
@@ -464,6 +478,7 @@ export default function Editor() {
           editLinkId={editLinkId} mono={mono}
           hiddenCircuits={hiddenCircuits} hiddenKinds={hiddenKinds} hidePointsWithCircuit={hidePointsWithCircuit}
           showRouting={showRouting} showDrops={showDrops} showLabels={showLabels} labelFilter={labelFilter} showCircuitTags={showTags} showBundles={showBundles} showGrid={showGrid} showZones={showZones}
+          showPointDims={showPointDims}
           bundleGap={bundleGap} lineWidth={lineWidth}
           onSelect={(id, kind) => setSel(id ? { type: kind, id } : null)}
           onAddRoom={addRoom} onFillRoom={fillRoom} onAddWall={addWall} onAddOpening={addOpening} onAddPoint={addPoint}
@@ -511,8 +526,8 @@ export default function Editor() {
                     <option value="window">окно</option>
                   </select>
                 </label>
-                <label>Ширина проёма, мм<input type="number" value={selOpening.width} onChange={(e) => patchOpening(selOpening.id, { width: num(e.target.value) })} /></label>
-                <label>Позиция вдоль стены, мм<input type="number" value={selOpening.along} onChange={(e) => patchOpening(selOpening.id, { along: Math.max(0, num(e.target.value)) })} /></label>
+                <label>Ширина проёма, мм<NumInput value={selOpening.width} min={300} integer onCommit={(v) => patchOpening(selOpening.id, { width: v })} /></label>
+                <label>Позиция вдоль стены, мм<NumInput value={selOpening.along} min={0} integer onCommit={(v) => patchOpening(selOpening.id, { along: v })} /></label>
                 <button className="btn danger" onClick={removeSel}>Удалить проём</button>
               </div>
             )}
@@ -525,11 +540,14 @@ export default function Editor() {
                     <option value="bearing">несущая</option>
                   </select>
                 </label>
-                <label>Толщина, мм<input type="number" value={selWall.thickness} onChange={(e) => patchWall(selWall.id, { thickness: num(e.target.value) })} /></label>
-                <label>X1, мм<input type="number" value={selWall.x1} onChange={(e) => patchWall(selWall.id, { x1: num(e.target.value) })} /></label>
-                <label>Y1, мм<input type="number" value={selWall.y1} onChange={(e) => patchWall(selWall.id, { y1: num(e.target.value) })} /></label>
-                <label>X2, мм<input type="number" value={selWall.x2} onChange={(e) => patchWall(selWall.id, { x2: num(e.target.value) })} /></label>
-                <label>Y2, мм<input type="number" value={selWall.y2} onChange={(e) => patchWall(selWall.id, { y2: num(e.target.value) })} /></label>
+                <label>Толщина, мм<NumInput value={selWall.thickness} min={40} max={600} integer onCommit={(v) => patchWall(selWall.id, { thickness: v })} /></label>
+                <div className="tool-caption">Геометрия · внутренние размеры</div>
+                <label>Просвет (внутр.), мм<NumInput value={Math.round(innerSpan(current.data.walls, selWall))} min={0} integer onCommit={(v) => patchWallsFn((ws) => setWallInnerLen(ws, selWall.id, v))} /></label>
+                <label>Длина по осям, мм<NumInput value={Math.round(wallLen(selWall))} min={20} integer onCommit={(v) => patchWallsFn((ws) => setWallAxisLen(ws, selWall.id, v))} /></label>
+                <label>Угол, °<NumInput value={wallAngleDeg(selWall)} min={-360} max={360} onCommit={(v) => patchWallsFn((ws) => setWallAngleDeg(ws, selWall.id, v))} /></label>
+                <label>Начало X, мм<NumInput value={selWall.x1} integer onCommit={(v) => patchWallsFn((ws) => setWallStart(ws, selWall.id, v, selWall.y1))} /></label>
+                <label>Начало Y, мм<NumInput value={selWall.y1} integer onCommit={(v) => patchWallsFn((ws) => setWallStart(ws, selWall.id, selWall.x1, v))} /></label>
+                <div className="muted small">Просвет = ось минус половины толщин стен на концах: это внутренний размер помещения. Правьте просвет — конец стены сдвинется вдоль её направления.</div>
                 <button className="btn danger" onClick={removeSel}>Удалить стену</button>
               </div>
             )}
@@ -542,8 +560,9 @@ export default function Editor() {
                   </select>
                 </label>
                 <button className="btn" onClick={() => fitRoomToWalls(selRoom.id)}>Подогнать зону к стенам</button>
-                <label>Высота потолка, мм<input type="number" value={selRoom.heightMm} onChange={(e) => patchRoom(selRoom.id, { heightMm: Math.max(2000, num(e.target.value) || 2700) })} /></label>
-                <div className="muted">Площадь: {roomAreaM2(selRoom).toFixed(1)} м²</div>
+                <label>Высота потолка, мм<NumInput value={selRoom.heightMm} min={2000} integer onCommit={(v) => patchRoom(selRoom.id, { heightMm: v })} /></label>
+                <div className="muted">Площадь (внутр.): {roomAreaM2(selRoom).toFixed(2)} м²</div>
+                {selRoomBB && <div className="muted small">Внутренние размеры: {(selRoomBB.w / 1000).toFixed(2)} × {(selRoomBB.h / 1000).toFixed(2)} м</div>}
                 <button className="btn danger" onClick={removeSel}>Удалить зону</button>
               </div>
             )}
@@ -583,8 +602,9 @@ export default function Editor() {
                   </label>
                 )}
                 {selPointRooms.length > 1 && <button className="btn" onClick={() => cycleRoom(selPoint.id)}>Смежная комната ({selPointRooms.length})</button>}
-                <label>X, мм<input type="number" value={selPoint.x} onChange={(e) => patchPoint(selPoint.id, { x: num(e.target.value), auto: false })} /></label>
-                <label>Y, мм<input type="number" value={selPoint.y} onChange={(e) => patchPoint(selPoint.id, { y: num(e.target.value), auto: false })} /></label>
+                <label>X, мм<NumInput value={selPoint.x} integer onCommit={(v) => patchPoint(selPoint.id, { x: v, auto: false })} /></label>
+                <label>Y, мм<NumInput value={selPoint.y} integer onCommit={(v) => patchPoint(selPoint.id, { y: v, auto: false })} /></label>
+                {selPointWall && <div className="muted small">Стена: {selPointWall.name} · от начала {Math.round(selPoint.along)} мм · от конца {Math.round(wallLen(selPointWall) - selPoint.along)} мм</div>}
                 {selPoint.kind === 'light' && (
                   <button className="btn" onClick={() => {
                     const r = current.data.rooms.find((q) => q.id === selPoint.roomId);
@@ -605,13 +625,11 @@ export default function Editor() {
                     {current.data.walls.map((w) => <option key={w.id} value={w.id}>{w.name}</option>)}
                   </select>
                 </label>
-                {selPoint.wallId && <label>Отступ вдоль стены, мм<input type="number" value={selPoint.along} onChange={(e) => patchPoint(selPoint.id, { along: Math.max(0, num(e.target.value)) })} /></label>}
-                {selPointWall && <div className="muted small">Стена: {selPointWall.name}</div>}
+                {selPoint.wallId && <label>Отступ вдоль стены, мм<NumInput value={selPoint.along} min={0} integer onCommit={(v) => patchPoint(selPoint.id, { along: v })} /></label>}
                 {isBlockKind(selPoint.kind) && (
                   <>
                     <div className="tool-caption">Блок: посты и их линии</div>
-                    <label>Постов (лунок)<input type="number" min={1} max={6} value={blockPosts(selPoint)} onChange={(e) => {
-                      const n = Math.min(6, Math.max(1, num(e.target.value) || 1));
+                    <label>Постов (лунок)<NumInput value={blockPosts(selPoint)} min={1} max={6} integer onCommit={(n) => {
                       patchPoint(selPoint.id, { posts: n, postKeys: resizeKeys(selPoint.postKeys, n), postKinds: fillKinds(selKinds, n, selPoint.kind), postCircuits: fillStr(selPostCircuits, n) });
                     }} /></label>
                     {selKinds.map((k, i) => (
@@ -672,8 +690,8 @@ export default function Editor() {
                   </label>
                 )}
                 {currentFeed && !currentFeed.manual && <div className="muted small">Авто-питание от: {nameOf(currentFeed.fromId)}</div>}
-                {selPoint.kind !== 'junction' && selPoint.kind !== 'panel' && <label>Мощность, Вт<input type="number" value={selPoint.powerW} onChange={(e) => patchPoint(selPoint.id, { powerW: num(e.target.value) })} /></label>}
-                <label>Высота, мм<input type="number" value={selPoint.heightMm} onChange={(e) => patchPoint(selPoint.id, { heightMm: num(e.target.value) })} /></label>
+                {selPoint.kind !== 'junction' && selPoint.kind !== 'panel' && <label>Мощность, Вт<NumInput value={selPoint.powerW} min={0} onCommit={(v) => patchPoint(selPoint.id, { powerW: v })} /></label>}
+                <label>Высота, мм<NumInput value={selPoint.heightMm} min={0} integer onCommit={(v) => patchPoint(selPoint.id, { heightMm: v })} /></label>
                 <button className="btn danger" onClick={removeSel}>Удалить точку</button>
               </div>
             )}
@@ -691,7 +709,7 @@ export default function Editor() {
                     {panels.map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}
                   </select>
                 </label>
-                <label>Коэф. спроса<input type="number" step="0.05" value={selCircuit.ks} onChange={(e) => patchCircuit(selCircuit.id, { ks: num(e.target.value) || 1 })} /></label>
+                <label>Коэф. спроса<NumInput value={selCircuit.ks} min={0.05} max={1} step={0.05} onCommit={(v) => patchCircuit(selCircuit.id, { ks: v })} /></label>
                 <label className="check"><input type="checkbox" checked={selCircuit.rcd} onChange={(e) => patchCircuit(selCircuit.id, { rcd: e.target.checked })} />УЗО</label>
                 <button className="btn" onClick={() => togCircuit(selCircuit.id)}>{hiddenCircuits.includes(selCircuit.id) ? 'Показать трассу линии' : 'Скрыть трассу линии'}</button>
                 <button className="btn" onClick={() => isolate(selCircuit.id)}>Изолировать (скрыть остальные)</button>
@@ -736,7 +754,7 @@ export default function Editor() {
                   <span className="dot" style={{ background: circuitColor(i) }} />
                   <span className="legend-name">{c.name}{off ? ' · скрыта' : ''}</span>
                   <span className="legend-meta">{circuitInfo(c.type).label} · точек {cc?.points ?? 0}</span>
-                  <span className="legend-meta">{cc?.breaker ? `А${cc.breaker}` : '—'} · {cc?.meters ?? 0} м · КБ {cc?.boxes ?? 0}</span>
+                  <span className="legend-meta">{cc?.breaker ? 'А' + cc.breaker : '—'} · {cc?.meters ?? 0} м · КБ {cc?.boxes ?? 0}</span>
                 </div>
               );
             })}
@@ -745,8 +763,8 @@ export default function Editor() {
       </div>
       <div className="statusbar">
         Стен: {current.data.walls.length} · Проёмов: {current.data.openings.length} · Зон: {current.data.rooms.length} · Точек: {current.data.points.length} · Линий: {current.data.circuits.length} · Коробок: {autoBoxCount + manualBoxCount} · {routeModeInfo(current.data.settings.routeMode).label} · отступ {current.data.settings.wallOffsetMm} мм · разнос {bundleGap} мм
-        {hiddenTotal ? ` · скрыто: линий ${hiddenCircuits.length}, типов ${hiddenKinds.length}` : ''}
-        {warnCount ? ` · предупреждений: ${warnCount}` : ''}
+        {hiddenTotal ? ' · скрыто: линий ' + hiddenCircuits.length + ', типов ' + hiddenKinds.length : ''}
+        {warnCount ? ' · предупреждений: ' + warnCount : ''}
       </div>
       {helpOpen && (
         <div style={{ position: 'fixed', inset: 0, background: 'rgba(20,26,33,.45)', zIndex: 60, display: 'grid', placeItems: 'center', padding: 20 }} onClick={() => setHelpOpen(false)}>

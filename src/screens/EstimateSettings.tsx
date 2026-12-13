@@ -8,6 +8,7 @@ import { money, tgChats, useTelegram } from '../state/telegram';
 import { useAppStore } from '../state/store';
 
 const inp: React.CSSProperties = { width: 110, padding: '4px 7px', fontSize: 13 };
+const nameInp: React.CSSProperties = { width: '100%', minWidth: 200, padding: '3px 6px', fontSize: 12 };
 const panel: React.CSSProperties = { width: 300, flex: '0 0 300px', padding: 14, background: 'var(--surface,#fff)', borderRight: '1px solid #d9d2c4', overflowY: 'auto' };
 const tabBtn = (a: boolean): React.CSSProperties => ({ padding: '7px 14px', borderRadius: 8, border: a ? '1px solid #c2622c' : '1px solid #d9d2c4', background: a ? 'rgba(194,98,44,.12)' : '#fff', cursor: 'pointer', fontWeight: 600, fontSize: 13 });
 const saveJson = (name: string, obj: unknown) => {
@@ -18,7 +19,7 @@ const saveJson = (name: string, obj: unknown) => {
 };
 
 export default function EstimateSettings({ onBack }: { onBack: () => void }) {
-  const { cfg, patch, setPrice, setWorkPrice, addMaterial, removeMaterial, addCustom, patchCustom, removeCustom, toggleHidden, replace, resetAll, resetCoefs } = useEstimateConfig();
+  const { cfg, patch, setPrice, setWorkPrice, setRename, addMaterial, removeMaterial, addCustom, patchCustom, removeCustom, toggleHidden, replace, resetAll, resetCoefs } = useEstimateConfig();
   const tg = useTelegram();
   const projects = useAppStore((s) => s.projects);
   const [tab, setTab] = useState<'mat' | 'work' | 'rows' | 'tg' | 'preview'>('mat');
@@ -32,12 +33,12 @@ export default function EstimateSettings({ onBack }: { onBack: () => void }) {
   const catalog = useMemo(() => materialCatalog(cfg), [cfg]);
   const shownMat = useMemo(() => {
     const needle = q.trim().toLowerCase();
-    return catalog.filter((n) => (!needle || n.toLowerCase().includes(needle)) && (showHidden || !cfg.hidden.includes('m:' + n)));
-  }, [catalog, q, showHidden, cfg.hidden]);
+    return catalog.filter((n) => (!needle || n.toLowerCase().includes(needle) || (cfg.renames['m:' + n] ?? '').toLowerCase().includes(needle)) && (showHidden || !cfg.hidden.includes('m:' + n)));
+  }, [catalog, q, showHidden, cfg.hidden, cfg.renames]);
   const shownWork = useMemo(() => {
     const needle = q.trim().toLowerCase();
-    return WORK_CATALOG.filter((w) => (!needle || w.name.toLowerCase().includes(needle)) && (showHidden || !cfg.hidden.includes('w:' + w.code)));
-  }, [q, showHidden, cfg.hidden]);
+    return WORK_CATALOG.filter((w) => (!needle || w.name.toLowerCase().includes(needle) || (cfg.renames['w:' + w.code] ?? '').toLowerCase().includes(needle)) && (showHidden || !cfg.hidden.includes('w:' + w.code)));
+  }, [q, showHidden, cfg.hidden, cfg.renames]);
 
   const preview: { file: ProjectFile; totals: ReturnType<typeof buildEstimate>['totals']; count: number } | null = useMemo(() => {
     const f = projects.find((p) => p.id === previewId);
@@ -66,6 +67,16 @@ export default function EstimateSettings({ onBack }: { onBack: () => void }) {
     } catch (e) { alert('Telegram: ' + (e instanceof Error ? e.message : String(e))); }
     tg.setBusy('');
   };
+
+  const renameCell = (key: string, base: string) => (
+    <input
+      style={nameInp}
+      value={cfg.renames[key] ?? ''}
+      placeholder={base}
+      title="Своё название (привязка цены и расчёта сохраняется)"
+      onChange={(e) => setRename(key, e.target.value)}
+    />
+  );
 
   return (
     <div className="editor">
@@ -121,7 +132,7 @@ export default function EstimateSettings({ onBack }: { onBack: () => void }) {
           <button className="btn" onClick={() => { addMaterial(newMat); setNewMat(''); setTab('mat'); }}>Добавить в каталог</button>
 
           <div className="muted small" style={{ marginTop: 14 }}>
-            Здесь задаются цены и строки по умолчанию. В заказе их можно переопределить — правка заказа не меняет общие настройки.
+            Здесь задаются цены и строки по умолчанию. Поле «своё название» переименовывает позицию, не ломая привязку цены и расчёта. В заказе название можно переопределить ещё раз.
           </div>
         </div>
 
@@ -137,17 +148,20 @@ export default function EstimateSettings({ onBack }: { onBack: () => void }) {
           {tab === 'mat' && (
             <div className="card">
               <h2>Цены материалов по умолчанию</h2>
-              <div className="muted small" style={{ marginBottom: 8 }}>Пустое поле = встроенная цена. Скрытая позиция не попадает в смету ни одного заказа.</div>
+              <div className="muted small" style={{ marginBottom: 8 }}>Пустое поле цены = встроенная цена. «Своё название» меняет только подпись позиции. Скрытая позиция не попадает в смету.</div>
               <div style={{ overflowX: 'auto' }}>
                 <table className="table">
-                  <thead><tr><th>Материал</th><th>Встроенная, ₽</th><th>Общая цена, ₽</th><th>В смете</th><th /></tr></thead>
+                  <thead><tr><th>Материал / своё название</th><th>Встроенная, ₽</th><th>Общая цена, ₽</th><th>В смете</th><th /></tr></thead>
                   <tbody>
                     {shownMat.map((n) => {
                       const own = cfg.prices[n] !== undefined;
                       const hidden = cfg.hidden.includes('m:' + n);
                       return (
                         <tr key={n} style={hidden ? { opacity: 0.5 } : undefined}>
-                          <td>{n}</td>
+                          <td>
+                            <div className="muted small">{n}</div>
+                            {renameCell('m:' + n, n)}
+                          </td>
                           <td className="muted">{DEFAULT_MATERIAL_PRICES[n] ?? '—'}</td>
                           <td><input style={inp} type="number" step="any" value={cfg.prices[n] ?? ''} placeholder={String(DEFAULT_MATERIAL_PRICES[n] ?? 0)} onChange={(e) => setPrice(n, e.target.value === '' ? null : Number(e.target.value) || 0)} /></td>
                           <td><button className="btn mini" onClick={() => toggleHidden('m:' + n)}>{hidden ? 'скрыта' : 'в смете'}</button></td>
@@ -170,13 +184,17 @@ export default function EstimateSettings({ onBack }: { onBack: () => void }) {
               <h2>Расценки работ по умолчанию</h2>
               <div style={{ overflowX: 'auto' }}>
                 <table className="table">
-                  <thead><tr><th>Работа</th><th>Ед.</th><th>Встроенная, ₽</th><th>Общая цена, ₽</th><th>В смете</th><th /></tr></thead>
+                  <thead><tr><th>Работа / своё название</th><th>Ед.</th><th>Встроенная, ₽</th><th>Общая цена, ₽</th><th>В смете</th><th /></tr></thead>
                   <tbody>
                     {shownWork.map((w) => {
                       const hidden = cfg.hidden.includes('w:' + w.code);
                       return (
                         <tr key={w.code} style={hidden ? { opacity: 0.5 } : undefined}>
-                          <td>{w.name}</td><td>{w.unit}</td>
+                          <td>
+                            <div className="muted small">{w.name}</div>
+                            {renameCell('w:' + w.code, w.name)}
+                          </td>
+                          <td>{w.unit}</td>
                           <td className="muted">{DEFAULT_WORK_PRICES[w.code]}</td>
                           <td><input style={inp} type="number" step="any" value={cfg.workPrices[w.code] ?? ''} placeholder={String(DEFAULT_WORK_PRICES[w.code])} onChange={(e) => setWorkPrice(w.code, e.target.value === '' ? null : Number(e.target.value) || 0)} /></td>
                           <td><button className="btn mini" onClick={() => toggleHidden('w:' + w.code)}>{hidden ? 'скрыта' : 'в смете'}</button></td>
@@ -298,7 +316,7 @@ export default function EstimateSettings({ onBack }: { onBack: () => void }) {
         </div>
       </div>
       <div className="statusbar">
-        Общих цен: {Object.keys(cfg.prices).length} материалов · {Object.keys(cfg.workPrices).length} работ · строк: {cfg.custom.length} · скрыто: {cfg.hidden.length} · наценка {cfg.markupPercent}% · работы ×{cfg.laborK.toFixed(2)} · НДС {cfg.vatPercent}%
+        Общих цен: {Object.keys(cfg.prices).length} материалов · {Object.keys(cfg.workPrices).length} работ · строк: {cfg.custom.length} · переименований: {Object.keys(cfg.renames).length} · скрыто: {cfg.hidden.length} · наценка {cfg.markupPercent}% · работы ×{cfg.laborK.toFixed(2)} · НДС {cfg.vatPercent}%
       </div>
     </div>
   );

@@ -6,7 +6,7 @@ import type { CircuitCalc } from './electric';
 export interface WorkRow { code: string; name: string; unit: string; qty: number; }
 export interface Counters {
   holes: number; sock: number; weak: number; swm: number; lights: number; bras: number;
-  boxes: number; welds: number; planM: number; dropM: number; lines: number; frames: number;
+  boxes: number; welds: number; planM: number; dropM: number; chaseM: number; lines: number; frames: number;
 }
 export function countAll(data: PlanData, calcs: CircuitCalc[]): Counters {
   let holes = 0, sock = 0, weak = 0, swm = 0, lights = 0, bras = 0, frames = 0;
@@ -30,13 +30,15 @@ export function countAll(data: PlanData, calcs: CircuitCalc[]): Counters {
     welds: boxes * 3 + jumps * 3,
     planM: calcs.reduce((s, c) => s + c.planMeters, 0),
     dropM: calcs.reduce((s, c) => s + c.dropMeters, 0),
+    chaseM: calcs.reduce((s, c) => s + c.chaseMeters, 0),
     lines: calcs.length,
   };
 }
 
 export const WORK_CATALOG: { code: string; name: string; unit: string; price: number }[] = [
   { code: 'W-CAB-CEIL', name: 'Прокладка кабеля по потолку/стенам', unit: 'м', price: 45 },
-  { code: 'W-CAB-DROP', name: 'Опуск кабеля к точкам (штроба/гофра)', unit: 'м', price: 60 },
+  { code: 'W-CAB-DROP', name: 'Опуск кабеля к точкам (гофра/крепёж)', unit: 'м', price: 60 },
+  { code: 'W-SHTROB', name: 'Штробление и заделка под опуски', unit: 'м', price: 350 },
   { code: 'W-BOX-MNT', name: 'Монтаж распаячной коробки', unit: 'шт', price: 250 },
   { code: 'W-WELD', name: 'Сварка стыков жил в коробках и блоках', unit: 'шт', price: 35 },
   { code: 'W-POD', name: 'Установка подрозетника (лунка)', unit: 'шт', price: 120 },
@@ -53,7 +55,7 @@ export const DEFAULT_WORK_PRICES: Record<string, number> = Object.fromEntries(WO
 export function buildWorks(data: PlanData, calcs: CircuitCalc[]): WorkRow[] {
   const c = countAll(data, calcs);
   const q: Record<string, number> = {
-    'W-CAB-CEIL': c.planM, 'W-CAB-DROP': c.dropM, 'W-BOX-MNT': c.boxes, 'W-WELD': c.welds,
+    'W-CAB-CEIL': c.planM, 'W-CAB-DROP': c.dropM, 'W-SHTROB': c.chaseM, 'W-BOX-MNT': c.boxes, 'W-WELD': c.welds,
     'W-POD': c.holes, 'W-SOCK': c.sock, 'W-SW': c.swm, 'W-WEAK': c.weak,
     'W-LIGHT': c.lights, 'W-BRA': c.bras, 'W-PANEL': 1, 'W-LINE': c.lines,
   };
@@ -67,7 +69,6 @@ export const MATERIAL_CATALOG: string[] = [
   'Подрозетник (лунка)', 'Механизм розетки', 'Механизм слаботочки',
   'Рамка 1 пост.', 'Рамка 2 пост.', 'Рамка 3 пост.', 'Рамка 4 пост.', 'Рамка 5 пост.', 'Рамка 6 пост.',
   'Выключатель 1-кл', 'Выключатель 2-кл', 'Выключатель 3-кл',
-  'Вывод светильника', 'Вывод бра',
   'Клипса/хомут крепления (шаг 400 мм)', 'Гофра ПВХ 16 мм (опуски)',
   ...[6, 10, 16, 20, 25, 32, 40, 50, 63].map((a) => `Автомат ${a} А`),
   ...RCDS.flatMap((r) => [10, 30].map((ma) => `УЗО ${r} А ${ma} мА`)),
@@ -80,7 +81,6 @@ export const DEFAULT_MATERIAL_PRICES: Record<string, number> = {
   'Механизм розетки': 260, 'Механизм слаботочки': 380,
   'Рамка 1 пост.': 110, 'Рамка 2 пост.': 160, 'Рамка 3 пост.': 210, 'Рамка 4 пост.': 260, 'Рамка 5 пост.': 320, 'Рамка 6 пост.': 380,
   'Выключатель 1-кл': 300, 'Выключатель 2-кл': 380, 'Выключатель 3-кл': 460,
-  'Вывод светильника': 90, 'Вывод бра': 120,
   'Клипса/хомут крепления (шаг 400 мм)': 4, 'Гофра ПВХ 16 мм (опуски)': 14,
   'Автомат 6 А': 320, 'Автомат 10 А': 320, 'Автомат 16 А': 320, 'Автомат 20 А': 340, 'Автомат 25 А': 340,
   'Автомат 32 А': 380, 'Автомат 40 А': 450, 'Автомат 50 А': 520, 'Автомат 63 А': 620,
@@ -94,7 +94,7 @@ export const ESTIMATE_TEMPLATES: { id: string; name: string; rows: TemplateRow[]
   { id: 'delivery', name: 'Доставка и подъём материалов', rows: [{ section: 'mat', name: 'Доставка и подъём материалов', unit: 'рейс', qty: 1, price: 1500 }] },
   { id: 'demo', name: 'Демонтаж старой электрики', rows: [{ section: 'work', name: 'Демонтаж существующей проводки и точек', unit: 'точка', qty: 10, price: 250 }] },
   { id: 'design', name: 'Проект и исполнительная документация', rows: [{ section: 'work', name: 'Рабочий проект, схемы, исполнительная документация', unit: 'компл', qty: 1, price: 12000 }] },
-  { id: 'shtrob', name: 'Штробление и заделка', rows: [{ section: 'work', name: 'Штробление стен и заделка штроб', unit: 'м', qty: 20, price: 350 }] },
+  { id: 'shtrob', name: 'Штробление и заделка (укрупнённо)', rows: [{ section: 'work', name: 'Штробление стен и заделка штроб (доп. объём)', unit: 'м', qty: 20, price: 350 }] },
 ];
 
 export const roundUp = (q: number, step: number) => (step > 0 ? Math.ceil(q / step) * step : Math.round(q * 100) / 100);
@@ -104,20 +104,22 @@ export interface Effective {
   prices: Record<string, number>; workPrices: Record<string, number>;
   buy: Record<string, number>; workBuy: Record<string, number>;
   hidden: string[]; globalCustom: EstimateRow[]; localCustom: EstimateRow[];
+  renames: Record<string, string>;
   markupPercent: number; laborK: number; vatPercent: number; roundQty: number;
   priceSrc: Record<string, Src>; workPriceSrc: Record<string, Src>;
   buySrc: Record<string, Src>; workBuySrc: Record<string, Src>;
   coefSrc: { markup: Src; labor: Src; vat: Src; round: Src };
 }
 export interface EstLine {
-  key: string; section: 'mat' | 'work'; name: string; unit: string;
+  key: string; section: 'mat' | 'work'; name: string; baseName: string; unit: string;
   calcQty: number; qty: number; price: number; sum: number;
-  priceSrc: Src; qtySrc: Src | 'calc'; custom: boolean; globalRow: boolean; rowId?: string;
+  priceSrc: Src; qtySrc: Src | 'calc'; custom: boolean; globalRow: boolean; rowId?: string; renamed: boolean;
 }
 export interface EstTotals { mat: number; work: number; markup: number; laborAdj: number; vat: number; total: number; }
 
 export function buildEstimate(data: PlanData, calcs: CircuitCalc[], eff: Effective): { lines: EstLine[]; totals: EstTotals } {
   const lines: EstLine[] = [];
+  const disp = (key: string, base: string) => { const r = eff.renames[key]; return r && r.trim() ? r : base; };
   for (const m of buildMaterials(data, calcs)) {
     const key = 'm:' + m.name;
     if (eff.hidden.includes(key)) continue;
@@ -125,8 +127,8 @@ export function buildEstimate(data: PlanData, calcs: CircuitCalc[], eff: Effecti
     const qty = ov ?? roundUp(m.qty, eff.roundQty);
     const price = eff.prices[m.name] ?? 0;
     lines.push({
-      key, section: 'mat', name: m.name, unit: m.unit, calcQty: m.qty, qty, price, sum: qty * price,
-      priceSrc: eff.priceSrc[m.name] ?? 'default', qtySrc: ov === undefined ? 'calc' : (eff.buySrc[m.name] ?? 'global'), custom: false, globalRow: false,
+      key, section: 'mat', name: disp(key, m.name), baseName: m.name, unit: m.unit, calcQty: m.qty, qty, price, sum: qty * price,
+      priceSrc: eff.priceSrc[m.name] ?? 'default', qtySrc: ov === undefined ? 'calc' : (eff.buySrc[m.name] ?? 'global'), custom: false, globalRow: false, renamed: !!eff.renames[key],
     });
   }
   for (const w of buildWorks(data, calcs)) {
@@ -136,16 +138,17 @@ export function buildEstimate(data: PlanData, calcs: CircuitCalc[], eff: Effecti
     const qty = ov ?? roundUp(w.qty, eff.roundQty);
     const price = eff.workPrices[w.code] ?? 0;
     lines.push({
-      key, section: 'work', name: w.name, unit: w.unit, calcQty: w.qty, qty, price, sum: qty * price,
-      priceSrc: eff.workPriceSrc[w.code] ?? 'default', qtySrc: ov === undefined ? 'calc' : (eff.workBuySrc[w.code] ?? 'global'), custom: false, globalRow: false,
+      key, section: 'work', name: disp(key, w.name), baseName: w.name, unit: w.unit, calcQty: w.qty, qty, price, sum: qty * price,
+      priceSrc: eff.workPriceSrc[w.code] ?? 'default', qtySrc: ov === undefined ? 'calc' : (eff.workBuySrc[w.code] ?? 'global'), custom: false, globalRow: false, renamed: !!eff.renames[key],
     });
   }
   const pushCustom = (r: EstimateRow, globalRow: boolean) => {
-    if (eff.hidden.includes('c:' + r.id)) return;
+    const key = 'c:' + r.id;
+    if (eff.hidden.includes(key)) return;
     lines.push({
-      key: 'c:' + r.id, section: r.section, name: r.name, unit: r.unit, calcQty: r.qty, qty: r.qty, price: r.price,
+      key, section: r.section, name: disp(key, r.name), baseName: r.name, unit: r.unit, calcQty: r.qty, qty: r.qty, price: r.price,
       sum: r.qty * r.price, priceSrc: globalRow ? 'global' : 'local', qtySrc: globalRow ? 'global' : 'local',
-      custom: true, globalRow, rowId: r.id,
+      custom: true, globalRow, rowId: r.id, renamed: !!eff.renames[key],
     });
   };
   eff.globalCustom.forEach((r) => pushCustom(r, true));
