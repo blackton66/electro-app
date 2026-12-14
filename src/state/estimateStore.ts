@@ -167,13 +167,11 @@ export function resolveEstimate(local: Estimate | undefined, cfg: EstimateConfig
   const lk = coef(L.laborK, cfg.laborK, 1);
   const vt = coef(L.vatPercent, cfg.vatPercent, 0);
   const rq = coef(L.roundQty, cfg.roundQty, 0);
-  const hideDetails = (L as { hideDetails?: boolean }).hideDetails ?? (cfg as unknown as { hideDetails?: boolean }).hideDetails ?? false;
   return {
     prices, workPrices, buy, workBuy, hidden, renames,
     globalCustom: cfg.custom ?? [], localCustom: L.custom ?? [],
     markupPercent: mk.v, laborK: lk.v, vatPercent: vt.v, roundQty: rq.v,
     priceSrc, workPriceSrc, buySrc, workBuySrc,
     coefSrc: { markup: mk.s, labor: lk.s, vat: vt.s, round: rq.s },
-    hideDetails,
-  } as Effective;
+  };
 }

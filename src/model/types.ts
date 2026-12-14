@@ -37,10 +37,11 @@ export interface Estimate {
   laborK?: number;
   vatPercent?: number;
   roundQty?: number;
-  hideDetails?: boolean;
   /* Сборка сметы вручную: по умолчанию смета пуста, строки добавляются из расчёта проекта. */
   manual?: boolean;
   picked?: string[];
+  /* Ручная длина вводного кабеля (подъездный щит → квартирный), м; кабель всегда 6 мм². */
+  inputM?: number;
 }
 export interface ProjectSettings {
   ceilingMm: number; wallOffsetMm: number; reservePercent: number; voltage: number; maxBoxCables: number;

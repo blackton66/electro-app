@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import type { Circuit, CircuitType, ElecPoint, Link, Opening, OpeningKind, PointKind, ProjectFile, ProjectSettings, Pt, Room, RoomKind, RouteMode, Tool, Wall, WallType } from '../model/types';
-import { BREAKER_OPTIONS, CIRCUIT_TYPES, KIND_LABEL, POINT_KINDS, ROOM_KINDS, ROUTE_MODES, ROUTE_OFFSETS, WALL_PRESETS, circuitColor, circuitInfo, kindInfo, roomColor, routeModeInfo } from '../model/constants';
+import { APPLIANCE_PRESETS, BREAKER_OPTIONS, CIRCUIT_TYPES, KIND_LABEL, POINT_KINDS, ROOM_KINDS, ROUTE_MODES, ROUTE_OFFSETS, WALL_PRESETS, appliancePreset, circuitColor, circuitInfo, kindInfo, roomColor, routeModeInfo } from '../model/constants';
 import { blockKinds, blockPosts, isBlockKind, isSwitchPoint, newId, resizeKeys, roomAreaM2 } from '../model/helpers';
 import { bindToWalls, innerSpan, movePointSmart, rebindPoints, setWallAngleDeg, setWallAxisLen, setWallInnerLen, setWallStart, wallAngleDeg, wallLen } from '../geometry/walls';
 import { snapJunction, snapLightToCenter } from '../geometry/snap';
@@ -42,7 +42,7 @@ function Sec({ title, open, onToggle, count, children }: { title: string; open: 
   );
 }
 const HELP: { t: string; rows: [string, string][] }[] = [
-  { t: 'Инструменты', rows: [['Выбор', 'клик — выделить; тянуть (>5 px) — переместить'], ['Стена', 'клик — начало, клик/Enter — конец; стрелки — нудж; HUD — точная длина и угол'], ['Дверь / Окно', 'клик по стене: дверь 900 (трасса проходит), окно 1400'], ['Зона', 'клик внутри контура — зона из стен; протяжка — ручная зона'], ['Светильник', 'липнет к центру комнаты'], ['Коробка', 'липнет к углу (200 мм от двух стен) или над розеткой/выключателем']] },
+  { t: 'Инструменты', rows: [['Выбор', 'клик — выделить; тянуть (>5 px) — переместить'], ['Стена', 'клик — начало, клик/Enter — конец; стрелки — нудж; HUD — точная длина и угол'], ['Дверь / Окно', 'клик по стене: дверь 900 (трасса проходит), окно 1400'], ['Зона', 'клик внутри контура — зона из стен; протяжка — ручная зона'], ['Светильник', 'липнет к центру комнаты'], ['Коробка', 'липнет к углу (200 мм от двух стен) или над розеткой/выключателем'], ['Силовой прибор', 'кнопка прибора в «Точках», затем клик по плану: розетка прибора + отдельная силовая линия; сечение и автомат по току']] },
   { t: 'Размеры стен', rows: [['Просвет (внутр.)', 'длина по осям минус половины толщин стен на концах = внутренний размер помещения'], ['Длина по осям', 'геометрическая длина оси стены'], ['Угол', '0° → вправо, 90° → вниз; правка поворачивает конец вокруг начала']] },
   { t: 'Привязки точек', rows: [['Размеры точек', 'зелёные размерные цепи за гранью стены: см от внутреннего края стены; светильники — проекции на две ближайшие стены'], ['Отключение', 'галка «Размеры/привязки точек» в разделе «Вид и кабели»'], ['Печать', 'на листах плана размеры точек печатаются (галка «размеры точек» в окне печати) + таблица привязок'], ['Развертки', 'кнопка «Развертки»: общий лист всех граней стен и постенно; высоты в см от чистового пола']] },
   { t: 'Видимость', rows: [['Глаз у линии', 'скрыть трассу линии; точки скрываются вместе с ней, если включена опция'], ['Изолировать', 'оставить только выделенную линию'], ['Типы точек', 'отдельные переключатели: розетки, выключатели, свет, бра, щиты, коробки, слаботочка'], ['Показать всё', 'сброс всех скрытий']] },
@@ -58,6 +58,7 @@ export default function Editor() {
   const undo = useAppStore((s) => s.undo);
   const canUndo = useAppStore((s) => s.past.length > 0);
   const [tool, setTool] = useState<Tool>('select');
+  const [appliance, setAppliance] = useState<string | null>(null);
   const [sel, setSel] = useState<{ type: 'room' | 'point' | 'circuit' | 'wall' | 'opening' | 'link'; id: string } | null>(null);
   const [editLinkId, setEditLinkId] = useState<string | null>(null);
   const [view, setView] = useState<'edit' | 'calc' | 'panel'>('edit');
@@ -83,7 +84,7 @@ export default function Editor() {
   const [hidePointsWithCircuit, setHidePointsWithCircuit] = useState(true);
   const [bundleGap, setBundleGap] = useState(DEFAULT_BUNDLE_GAP);
   const [lineWidth, setLineWidth] = useState(DEFAULT_LINE_WIDTH);
-  const [openSec, setOpenSec] = useState<Record<string, boolean>>({ tools: true, route: true, walls: false, points: false, lines: true, view: true, obj: false });
+  const [openSec, setOpenSec] = useState<Record<string, boolean>>({ tools: true, route: true, walls: false, points: true, lines: true, view: true, obj: false });
   const tog = (k: string) => setOpenSec((s) => ({ ...s, [k]: !s[k] }));
   const togCircuit = (id: string) => setHiddenCircuits((s) => (s.includes(id) ? s.filter((x) => x !== id) : [...s, id]));
   const togKind = (k: PointKind) => setHiddenKinds((s) => (s.includes(k) ? s.filter((x) => x !== k) : [...s, k]));
@@ -179,6 +180,7 @@ export default function Editor() {
   });
   const addPoint = (k: PointKind, x: number, y: number) => {
     const info = kindInfo(k);
+    const preset = k === 'socket' && appliance ? appliancePreset(appliance) : undefined;
     const id = newId();
     const d0 = current?.data;
     let placed = { x: Math.round(x), y: Math.round(y) };
@@ -197,16 +199,41 @@ export default function Editor() {
         if (w) { const L = wallLen(w) || 1; const t = Math.min(Math.max(bind.along, 0), L) / L; pxv = Math.round(w.x1 + (w.x2 - w.x1) * t); pyv = Math.round(w.y1 + (w.y2 - w.y1) * t); }
       }
       const near = roomsNearPoint(p.data.rooms, pxv, pyv, 150);
+      const panels = p.data.points.filter((q) => q.kind === 'panel');
+      let circuits = p.data.circuits;
+      let circuitId = sel?.type === 'circuit' ? sel.id : '';
+      if (preset) {
+        const cid = newId();
+        circuits = [...circuits, { id: cid, name: preset.label, type: 'dedicated' as CircuitType, panelId: panels[0]?.id ?? '', ks: 1, rcd: true, cableType: '', breakerA: null }];
+        circuitId = cid;
+      }
       const pt: ElecPoint = {
-        id, kind: k, name: info.label + ' ' + (p.data.points.filter((q) => q.kind === k).length + 1),
-        x: pxv, y: pyv, powerW: info.power, heightMm: k === 'junction' ? p.data.settings.ceilingMm : info.height,
-        circuitId: sel?.type === 'circuit' ? sel.id : '', switchId: '', switchPost: 0, key: 1,
+        id, kind: k, name: preset ? preset.label : info.label + ' ' + (p.data.points.filter((q) => q.kind === k).length + 1),
+        x: pxv, y: pyv, powerW: preset ? preset.powerW : info.power, heightMm: k === 'junction' ? p.data.settings.ceilingMm : (preset ? preset.heightMm : info.height),
+        circuitId, switchId: '', switchPost: 0, key: 1,
         posts: 1, postKeys: [1], postKinds: [k], postCircuits: [''], auto: false,
         wallId: bind ? bind.wallId : '', along: bind ? bind.along : 0, roomId: forcedRoom || near[0] || '',
       };
-      return { ...p, data: { ...p.data, points: [...p.data.points, pt] } };
+      return { ...p, data: { ...p.data, circuits, points: [...p.data.points, pt] } };
     });
     setSel({ type: 'point', id });
+    if (preset) setAppliance(null);
+  };
+  /* Пресет прибора для уже существующей розетки: мощность + своя силовая линия. */
+  const applyPresetToPoint = (pointId: string, presetId: string) => {
+    const preset = appliancePreset(presetId);
+    if (!preset) return;
+    updateCurrent((p) => {
+      const panels = p.data.points.filter((q) => q.kind === 'panel');
+      let circuits = p.data.circuits;
+      let cid = circuits.find((c) => c.type === 'dedicated' && c.name === preset.label)?.id ?? '';
+      if (!cid) {
+        cid = newId();
+        circuits = [...circuits, { id: cid, name: preset.label, type: 'dedicated' as CircuitType, panelId: panels[0]?.id ?? '', ks: 1, rcd: true, cableType: '', breakerA: null }];
+      }
+      const points = p.data.points.map((x) => (x.id === pointId ? { ...x, powerW: preset.powerW, heightMm: preset.heightMm, name: preset.label, circuitId: cid } : x));
+      return { ...p, data: { ...p.data, circuits, points: rebindPoints(points, p.data.walls) } };
+    });
   };
   const cycleRoom = (pointId: string) => updateCurrent((p) => {
     const pt = p.data.points.find((x) => x.id === pointId);
@@ -257,7 +284,7 @@ export default function Editor() {
   const sig = useMemo(() => {
     const d = current?.data;
     if (!d) return '';
-    const pts = d.points.filter((p) => !(p.kind === 'junction' && p.auto)).map((p) => [p.id, p.x, p.y, p.circuitId, p.roomId, p.switchId, p.key, p.posts, p.heightMm, (p.postCircuits ?? []).join(',')].join(':')).join('|');
+    const pts = d.points.filter((p) => !(p.kind === 'junction' && p.auto)).map((p) => [p.id, p.x, p.y, p.circuitId, p.roomId, p.switchId, p.key, p.posts, p.heightMm, p.powerW, (p.postCircuits ?? []).join(',')].join(':')).join('|');
     const wl = d.walls.map((w) => [w.id, w.x1, w.y1, w.x2, w.y2, w.thickness].join(':')).join('|');
     const op = d.openings.map((o) => [o.id, o.wallId, o.along, o.width, o.kind].join(':')).join('|');
     const rm = d.rooms.map((r) => [r.id, r.x, r.y, r.w, r.h, r.heightMm].join(':')).join('|');
@@ -279,7 +306,7 @@ export default function Editor() {
       if ((e.ctrlKey || e.metaKey) && e.code === 'KeyS') { e.preventDefault(); void saveCurrent(); }
       if ((e.ctrlKey || e.metaKey) && e.code === 'KeyZ' && !typing) { e.preventDefault(); undo(); }
       if (e.key === 'Delete' && sel && !editLinkId && !typing) removeSel();
-      if (e.key === 'Escape' && !editLinkId) setTool('select');
+      if (e.key === 'Escape' && !editLinkId) { setTool('select'); setAppliance(null); }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
@@ -343,6 +370,7 @@ export default function Editor() {
     const x2 = Math.max(...rs.map((q) => q.x + q.w)), y2 = Math.max(...rs.map((q) => q.y + q.h));
     return { w: x2 - x1, h: y2 - y1 };
   })() : null;
+  const selPointPreset = selPoint ? APPLIANCE_PRESETS.find((a) => a.powerW === selPoint.powerW && selPoint.kind === 'socket')?.id ?? '' : '';
 
   return (
     <div className="editor">
@@ -364,11 +392,11 @@ export default function Editor() {
       <div className="editor-body">
         <div className="toolbar">
           <Sec title="Инструменты" open={openSec.tools} onToggle={() => tog('tools')}>
-            <button className={tool === 'select' ? 'btn tool active' : 'btn tool'} onClick={() => setTool('select')}>Выбор / перемещение</button>
-            <button className={tool === 'wall' ? 'btn tool active' : 'btn tool'} onClick={() => setTool('wall')}>Стена (от руки)</button>
-            <button className={tool === 'door' ? 'btn tool active' : 'btn tool'} onClick={() => setTool('door')}>Дверь</button>
-            <button className={tool === 'window' ? 'btn tool active' : 'btn tool'} onClick={() => setTool('window')}>Окно</button>
-            <button className={tool === 'room' ? 'btn tool active' : 'btn tool'} onClick={() => setTool('room')}>Зона комнаты</button>
+            <button className={tool === 'select' ? 'btn tool active' : 'btn tool'} onClick={() => { setTool('select'); setAppliance(null); }}>Выбор / перемещение</button>
+            <button className={tool === 'wall' ? 'btn tool active' : 'btn tool'} onClick={() => { setTool('wall'); setAppliance(null); }}>Стена (от руки)</button>
+            <button className={tool === 'door' ? 'btn tool active' : 'btn tool'} onClick={() => { setTool('door'); setAppliance(null); }}>Дверь</button>
+            <button className={tool === 'window' ? 'btn tool active' : 'btn tool'} onClick={() => { setTool('window'); setAppliance(null); }}>Окно</button>
+            <button className={tool === 'room' ? 'btn tool active' : 'btn tool'} onClick={() => { setTool('room'); setAppliance(null); }}>Зона комнаты</button>
           </Sec>
 
           <Sec title="Трассировка" open={openSec.route} onToggle={() => tog('route')} count={warnCount ? '⚠ ' + warnCount : String(current.data.routing?.segments.length ?? 0)}>
@@ -411,10 +439,19 @@ export default function Editor() {
 
           <Sec title="Точки" open={openSec.points} onToggle={() => tog('points')} count={String(current.data.points.length)}>
             {POINT_KINDS.map((k) => (
-              <button key={k.kind} className={tool === k.kind ? 'btn tool active' : 'btn tool'} onClick={() => setTool(k.kind)}>
+              <button key={k.kind} className={tool === k.kind && !appliance ? 'btn tool active' : 'btn tool'} onClick={() => { setTool(k.kind); setAppliance(null); }}>
                 <span className="dot" style={{ background: k.color }} />{k.label}
               </button>
             ))}
+            <div className="tool-caption" style={{ marginTop: 8 }}>Силовые приборы — своя линия</div>
+            <div className="form-col" style={{ gap: 2 }}>
+              {APPLIANCE_PRESETS.map((a) => (
+                <button key={a.id} className={appliance === a.id ? 'btn tool active' : 'btn tool'} onClick={() => { setAppliance(a.id); setTool('socket'); }}>
+                  <span className="dot" style={{ background: '#c0392b' }} />{a.label} · {(a.powerW / 1000).toFixed(1)} кВт
+                </button>
+              ))}
+            </div>
+            <div className="muted small">Клик по плану ставит розетку прибора и создаёт отдельную силовую линию; сечение кабеля и автомат подбираются по току. Esc — сброс прибора.</div>
             <label className="check"><input type="checkbox" checked={current.data.settings.snapCenter !== false} onChange={(e) => patchSettings({ snapCenter: e.target.checked })} />Светильник — в центр комнаты</label>
             <div className="muted small">{selCircuit ? 'Новые точки получат линию «' + selCircuit.name + '».' : 'Выделите линию — новые точки сразу получат её.'}</div>
           </Sec>
@@ -599,6 +636,14 @@ export default function Editor() {
                     {POINT_KINDS.map((k) => <option key={k.kind} value={k.kind}>{k.label}</option>)}
                   </select>
                 </label>
+                {selPoint.kind === 'socket' && (
+                  <label>Прибор (пресет мощности и линии)
+                    <select value={selPointPreset} onChange={(e) => { if (e.target.value) applyPresetToPoint(selPoint.id, e.target.value); }}>
+                      <option value="">— обычная розетка —</option>
+                      {APPLIANCE_PRESETS.map((a) => <option key={a.id} value={a.id}>{a.label} · {(a.powerW / 1000).toFixed(1)} кВт</option>)}
+                    </select>
+                  </label>
+                )}
                 {selPoint.kind === 'junction' && (
                   <>
                     <div className="muted small">
@@ -788,6 +833,7 @@ export default function Editor() {
       </div>
       <div className="statusbar">
         Стен: {current.data.walls.length} · Проёмов: {current.data.openings.length} · Зон: {current.data.rooms.length} · Точек: {current.data.points.length} · Линий: {current.data.circuits.length} · Коробок: {autoBoxCount + manualBoxCount} · {routeModeInfo(current.data.settings.routeMode).label} · отступ {current.data.settings.wallOffsetMm} мм · разнос {bundleGap} мм
+        {appliance ? ' · прибор: ' + (appliancePreset(appliance)?.label ?? '') + ' — клик по плану' : ''}
         {hiddenTotal ? ' · скрыто: линий ' + hiddenCircuits.length + ', типов ' + hiddenKinds.length : ''}
         {warnCount ? ' · предупреждений: ' + warnCount : ''}
       </div>

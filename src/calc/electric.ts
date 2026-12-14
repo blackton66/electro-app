@@ -10,6 +10,9 @@ const CORES_PER_CABLE = 3;
 const BOX_COMMUTATION_MM = 350;
 /* запас кабеля на разделку каждой линии в щите, мм на линию */
 const PANEL_COMMUTATION_MM = 500;
+/* варочная поверхность и любая нагрузка ≥6 кВт — кабель 6 мм² */
+const HOB_POWER_W = 6000;
+const HOB_SEC = 6;
 
 export const switchPostIdx = (p: ElecPoint): number[] => {
   const n = blockPosts(p);
@@ -148,8 +151,10 @@ export function calcAll(data: PlanData): CircuitCalc[] {
     if (info.weak) return { circuit: c, points, totalW, currentA: 0, cable: c.cableType || 'UTP cat5e', breaker: 0, breakerAuto: 0, allowA: 0, breakerManual: false, rcd: null, rcdMa: 0, meters, planMeters, dropMeters, chaseMeters, jumpMeters, commutationMeters, boxes, overload: false, dropPointCount };
     const ks = Number.isFinite(c.ks) ? c.ks : info.ks;
     const cur = (totalW * ks) / (data.settings.voltage || 230);
-    let sec = ALLOW.find(([s, a]) => s >= info.minSec && a >= cur)?.[0] ?? 10;
-    if (sec < info.minSec) sec = info.minSec;
+    /* варочная поверхность (≥6 кВт) всегда 6 мм²; остальные приборы — базовое сечение типа линии (2,5) */
+    const minSec = Math.max(info.minSec, consumers.some((x) => x.p.powerW >= HOB_POWER_W) ? HOB_SEC : 0);
+    let sec = ALLOW.find(([s, a]) => s >= minSec && a >= cur)?.[0] ?? 10;
+    if (sec < minSec) sec = minSec;
     const allowA = ALLOW.find(([s]) => s === sec)?.[1] ?? 70;
     const breakerAuto = BREAKER_OPTIONS.find((b) => b >= cur && b <= allowA) ?? [...BREAKER_OPTIONS].reverse().find((b) => b <= allowA) ?? 6;
     const manual = typeof c.breakerA === 'number' && c.breakerA > 0;

@@ -32,10 +32,11 @@ export const POINT_KINDS: { kind: PointKind; label: string; color: string; power
   { kind: 'weak', label: 'Слаботочка', color: '#2980b9', power: 0, height: 300 },
 ];
 export const kindInfo = (k: PointKind) => POINT_KINDS.find((i) => i.kind === k) ?? POINT_KINDS[0];
+/* Силовая линия приборов: базовое сечение 2,5 мм²; варочная (≥6 кВт) форсируется до 6 мм² в расчёте. */
 export const CIRCUIT_TYPES: { type: CircuitType; label: string; ks: number; rcd: boolean; weak: boolean; minSec: number }[] = [
   { type: 'light', label: 'Освещение', ks: 0.9, rcd: false, weak: false, minSec: 1.5 },
   { type: 'socket', label: 'Розетки', ks: 0.7, rcd: true, weak: false, minSec: 2.5 },
-  { type: 'dedicated', label: 'Отдельная линия', ks: 1, rcd: true, weak: false, minSec: 2.5 },
+  { type: 'dedicated', label: 'Силовая линия (приборы)', ks: 1, rcd: true, weak: false, minSec: 2.5 },
   { type: 'weak', label: 'Слаботочка', ks: 1, rcd: false, weak: true, minSec: 0 },
 ];
 export const circuitInfo = (t: CircuitType) => CIRCUIT_TYPES.find((i) => i.type === t) ?? CIRCUIT_TYPES[1];
@@ -48,3 +49,17 @@ export const KIND_LABEL: Record<RoomKind, string> = {
   living: 'жилая', kitchen: 'кухня', corridor: 'коридор', bath: 'ванная', wc: 'с/у',
   storage: 'кладовая', balcony: 'балкон', office: 'кабинет', other: 'прочее',
 };
+
+/* Пресеты силовых приборов: мощность и высота установки.
+   Варочная (7 кВт) получает 6 мм², остальные приборы — 2,5 мм². */
+export const APPLIANCE_PRESETS: { id: string; label: string; powerW: number; heightMm: number }[] = [
+  { id: 'hob', label: 'Варочная поверхность', powerW: 7000, heightMm: 300 },
+  { id: 'oven', label: 'Духовой шкаф', powerW: 3500, heightMm: 600 },
+  { id: 'water', label: 'Водонагреватель', powerW: 2000, heightMm: 300 },
+  { id: 'washer', label: 'Стиральная машина', powerW: 2000, heightMm: 300 },
+  { id: 'dish', label: 'Посудомоечная машина', powerW: 2000, heightMm: 300 },
+  { id: 'ac', label: 'Кондиционер', powerW: 1500, heightMm: 2000 },
+  { id: 'dryer', label: 'Сушильная машина', powerW: 2500, heightMm: 300 },
+  { id: 'floorheat', label: 'Тёплый пол (терморегулятор)', powerW: 1500, heightMm: 900 },
+];
+export const appliancePreset = (id: string) => APPLIANCE_PRESETS.find((a) => a.id === id);

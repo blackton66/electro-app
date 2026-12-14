@@ -2,7 +2,7 @@ import { useMemo, useState } from 'react';
 import type { Estimate, EstimateRow } from '../model/types';
 import { newId } from '../model/helpers';
 import { calcAll } from '../calc/electric';
-import { composeEstimate, ESTIMATE_TEMPLATES, roundUp, type Src } from '../calc/prices';
+import { composeEstimate, ESTIMATE_TEMPLATES, isInputLine, roundUp, type Src } from '../calc/prices';
 import { resolveEstimate, useEstimateConfig } from '../state/estimateStore';
 import { estimateHtml, money, tgChats, tgMessage, useTelegram, type EstimateLine } from '../state/telegram';
 import { useAppStore } from '../state/store';
@@ -58,7 +58,9 @@ const saveFile = (name: string, text: string, mime: string) => {
 };
 const csv = (rows: (string | number)[][]) => rows.map((r) => r.map((v) => `"${String(v).replace(/"/g, '""')}"`).join(';')).join('\r\n');
 
-/* Смета заказа: отдельное окно. По умолчанию пуста и собирается добавлением строк расчёта проекта. */
+/* Смета заказа: отдельное окно. По умолчанию пуста и собирается добавлением строк расчёта проекта.
+   Прокладка кабеля и штробление считаются сразу общим объёмом (план + опуски / всего).
+   Ввод от подъездного щита задаётся вручную в метрах, кабель всегда 6 мм². */
 export default function EstimateWindow({ onBack }: { onBack: () => void }) {
   const updateCurrent = useAppStore((s) => s.updateCurrent);
   const current = useAppStore((s) => s.current);
@@ -127,10 +129,10 @@ export default function EstimateWindow({ onBack }: { onBack: () => void }) {
     Object.keys(local.prices ?? {}).length + Object.keys(local.workPrices ?? {}).length +
     Object.keys(local.buy ?? {}).length + Object.keys(local.workBuy ?? {}).length +
     (local.custom?.length ?? 0) + (local.hidden?.length ?? 0) + Object.keys(local.renames ?? {}).length +
-    (local.picked?.length ?? 0) +
-    ['markupPercent', 'laborK', 'vatPercent', 'roundQty', 'hideDetails', 'manual'].filter((k) => (local as Record<string, unknown>)[k] !== undefined).length;
+    (local.picked?.length ?? 0) + (local.inputM ? 1 : 0) +
+    ['markupPercent', 'laborK', 'vatPercent', 'roundQty', 'manual'].filter((k) => (local as Record<string, unknown>)[k] !== undefined).length;
   const hiddenLocal = (local.hidden ?? []).filter((k) => !(cfg.hidden ?? []).includes(k));
-  const autoRowCount = lines.filter((l) => !l.custom).length;
+  const autoRowCount = lines.filter((l) => !l.custom && !isInputLine(l.key)).length;
 
   const exportEstimate = () => saveFile('estimate.csv', csv([
     ['Раздел', 'Наименование', 'Ед.', 'Расчёт', 'К оплате', 'Цена', 'Сумма', 'Источник цены'],
@@ -167,11 +169,13 @@ export default function EstimateWindow({ onBack }: { onBack: () => void }) {
         const priceField = section === 'mat' ? 'prices' : 'workPrices';
         const buyField = section === 'mat' ? 'buy' : 'workBuy';
         const localRename = (local.renames ?? {})[l.key];
+        const input = isInputLine(l.key);
         return (
-          <tr key={l.key}>
+          <tr key={l.key} style={input ? { background: '#fdf6ec' } : undefined}>
             <td>
               <input style={nameInp} value={localRename ?? l.name} placeholder={l.baseName} onChange={(e) => setRenameLocal(l.key, e.target.value)} />
               <span style={chip(l.priceSrc)}>{srcLabel(l.priceSrc)}</span>
+              {input && <span style={chip('local')}>ввод вручную</span>}
               {l.renamed && localRename === undefined && <span style={chip('global')}>имя по умолчанию</span>}
               {localRename !== undefined && <button className="btn mini" onClick={() => resetRenameLocal(l.key)}>↺ имя</button>}
             </td>
@@ -187,9 +191,11 @@ export default function EstimateWindow({ onBack }: { onBack: () => void }) {
             </td>
             <td style={{ fontWeight: 700 }}>{money(l.sum)}</td>
             <td className="no-print">
-              {manualMode
-                ? <button className="btn mini" title="Убрать строку из состава сметы" onClick={() => removePicked(l.key)}>убрать</button>
-                : <button className="btn mini" onClick={() => hideLocal(l.key)}>скрыть</button>}
+              {input
+                ? <button className="btn mini" title="Убрать ввод (длина = 0)" onClick={() => setEst({ inputM: 0 })}>убрать ввод</button>
+                : manualMode
+                  ? <button className="btn mini" title="Убрать строку из состава сметы" onClick={() => removePicked(l.key)}>убрать</button>
+                  : <button className="btn mini" onClick={() => hideLocal(l.key)}>скрыть</button>}
             </td>
           </tr>
         );
@@ -242,12 +248,25 @@ export default function EstimateWindow({ onBack }: { onBack: () => void }) {
           <div style={statBox}><b style={{ ...statNum, fontSize: 15 }}>{localOverrideCount}</b><span className="muted small">правок в заказе</span></div>
         </div>
 
+        <div className="ew-card no-print">
+          <h4>Ввод от подъездного щита<span className="n">кабель всегда 6 мм²</span></h4>
+          <div className="row">
+            <label style={{ width: 220 }}>Длина ввода, м
+              <input type="number" min={0} step="0.5" value={local.inputM ?? 0} onChange={(e) => setEst({ inputM: Math.max(0, Number(e.target.value) || 0) })} />
+            </label>
+            <span className="muted">
+              Линию ввода нельзя нарисовать в проекте, поэтому длина задаётся здесь вручную. При длине &gt; 0 в смету добавляются две строки:
+              прокладка вводного кабеля 6 мм² и кабель вводной ВВГнг(А)-LS 3×6. 0 — ввод не учитывается.
+            </span>
+          </div>
+        </div>
+
         {manualMode && autoRowCount === 0 && (
           <div className="ew-card no-print">
             <h4>Смета пуста<span className="n">добавьте строки</span></h4>
             <div className="muted" style={{ marginBottom: 8 }}>
               Нажмите «Выбрать позиции» и отметьте нужные материалы и работы — они появятся здесь с количеством и ценой из расчёта проекта и сметы по умолчанию.
-              Свои произвольные строки добавляются кнопками «+ строка заказа» в таблицах ниже.
+              Прокладка кабеля считается сразу «план + опуски», штробление и заделка — отдельными строками. Свои произвольные строки добавляются кнопками «+ строка заказа».
             </div>
             <button className="btn pri" onClick={() => setPickOpen(true)}>Выбрать позиции</button>
           </div>
@@ -279,10 +298,6 @@ export default function EstimateWindow({ onBack }: { onBack: () => void }) {
               <input type="number" step="1" value={local.roundQty ?? ''} placeholder={String(cfg.roundQty)} onChange={(e) => setEst({ roundQty: e.target.value === '' ? undefined : Number(e.target.value) })} />
             </label>
           </div>
-          <label className="chk" style={{ marginTop: 10 }}>
-            <input type="checkbox" checked={!!local.hideDetails} onChange={(e) => setEst({ hideDetails: e.target.checked })} />
-            Укрупнённые работы: «Прокладка кабеля (всего: трассы + опуски)» и «Штробление и заделка (всего)» вместо построчной детализации
-          </label>
           <div className="muted" style={{ marginTop: 8 }}>Пример округления: 133 м при шаге {eff.roundQty || 0} → {roundUp(133, eff.roundQty)} м.</div>
           {hiddenLocal.length > 0 && (
             <div style={{ marginTop: 10 }}>
@@ -318,7 +333,7 @@ export default function EstimateWindow({ onBack }: { onBack: () => void }) {
           <div className="row no-print" style={{ marginBottom: 8 }}>
             <button className="btn mini" onClick={() => setPickOpen(true)}>Выбрать из сметы по умолчанию</button>
             <button className="btn mini" onClick={() => addCustom('work')}>+ строка заказа</button>
-            <span className="muted">Объёмы работ считаются по плану; расценки — из сметы по умолчанию.</span>
+            <span className="muted">Прокладка кабеля = план + опуски одной строкой по сечению; штробление и заделка — отдельные строки с проектным объёмом.</span>
           </div>
           <div style={{ overflowX: 'auto' }}>
             <table className="table">
