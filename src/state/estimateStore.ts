@@ -12,6 +12,7 @@ export interface EstimateConfig {
   extraMaterials: string[];
   extraWorks: ExtraWork[];
   renames: Record<string, string>;
+  favorites: string[];
   markupPercent: number;
   laborK: number;
   vatPercent: number;
@@ -24,7 +25,7 @@ export interface EstimateConfig {
 }
 
 export const DEFAULT_ESTIMATE_CONFIG: EstimateConfig = {
-  prices: {}, workPrices: {}, buy: {}, workBuy: {}, hidden: [], custom: [], extraMaterials: [], extraWorks: [], renames: {},
+  prices: {}, workPrices: {}, buy: {}, workBuy: {}, hidden: [], custom: [], extraMaterials: [], extraWorks: [], renames: {}, favorites: [],
   markupPercent: 0, laborK: 1, vatPercent: 0, roundQty: 0,
   groups: {}, groupOrder: [], posOrder: [], source: '', updatedAt: 0,
 };
@@ -46,6 +47,7 @@ function load(): EstimateConfig {
       extraMaterials: [...(raw.extraMaterials ?? [])],
       extraWorks: Array.isArray(raw.extraWorks) ? raw.extraWorks.map((w) => ({ ...w })) : [],
       renames: { ...(raw.renames ?? {}) },
+      favorites: [...(raw.favorites ?? [])],
       groups: { ...(raw.groups ?? {}) },
       groupOrder: [...(raw.groupOrder ?? [])],
       posOrder: [...(raw.posOrder ?? [])],
@@ -70,6 +72,7 @@ interface CfgState {
   patchCustom: (id: string, p: Partial<EstimateRow>) => void;
   removeCustom: (id: string) => void;
   toggleHidden: (key: string) => void;
+  toggleFavorite: (key: string) => void;
   setGroup: (key: string, group: string) => void;
   setGroups: (map: Record<string, string>) => void;
   renameGroup: (oldName: string, newName: string) => void;
@@ -111,7 +114,7 @@ export const useEstimateConfig = create<CfgState>((set, get) => ({
     const buy = { ...c.buy }; delete buy[name];
     const groups = { ...c.groups }; delete groups['m:' + name];
     const renames = { ...c.renames }; delete renames['m:' + name];
-    get().patch({ extraMaterials: c.extraMaterials.filter((x) => x !== name), prices, buy, groups, renames, hidden: c.hidden.filter((k) => k !== 'm:' + name) });
+    get().patch({ extraMaterials: c.extraMaterials.filter((x) => x !== name), prices, buy, groups, renames, hidden: c.hidden.filter((k) => k !== 'm:' + name), favorites: c.favorites.filter((k) => k !== 'm:' + name) });
   },
   addWork: (w) => {
     const code = w.code.trim();
@@ -128,33 +131,47 @@ export const useEstimateConfig = create<CfgState>((set, get) => ({
     const workBuy = { ...c.workBuy }; delete workBuy[code];
     const groups = { ...c.groups }; delete groups['w:' + code];
     const renames = { ...c.renames }; delete renames['w:' + code];
-    get().patch({ extraWorks: c.extraWorks.filter((x) => x.code !== code), workPrices, workBuy, groups, renames, hidden: c.hidden.filter((k) => k !== 'w:' + code) });
+    get().patch({ extraWorks: c.extraWorks.filter((x) => x.code !== code), workPrices, workBuy, groups, renames, hidden: c.hidden.filter((k) => k !== 'w:' + code), favorites: c.favorites.filter((k) => k !== 'w:' + code) });
   },
   addCustom: (r) => get().patch({ custom: [...get().cfg.custom, r] }),
   patchCustom: (id, p) => get().patch({ custom: get().cfg.custom.map((r) => (r.id === id ? { ...r, ...p } : r)) }),
-  removeCustom: (id) => get().patch({ custom: get().cfg.custom.filter((r) => r.id !== id), hidden: get().cfg.hidden.filter((k) => k !== 'c:' + id) }),
+  removeCustom: (id) => get().patch({ custom: get().cfg.custom.filter((r) => r.id !== id), hidden: get().cfg.hidden.filter((k) => k !== 'c:' + id), favorites: get().cfg.favorites.filter((k) => k !== 'c:' + id) }),
   toggleHidden: (key) => {
     const h = get().cfg.hidden;
     get().patch({ hidden: h.includes(key) ? h.filter((k) => k !== key) : [...h, key] });
   },
+  toggleFavorite: (key) => {
+    const f = get().cfg.favorites;
+    get().patch({ favorites: f.includes(key) ? f.filter((k) => k !== key) : [...f, key] });
+  },
   setGroup: (key, group) => get().patch({ groups: { ...get().cfg.groups, [key]: group } }),
   setGroups: (map) => get().patch({ groups: { ...get().cfg.groups, ...map } }),
+  /* Переименование группы вместе с подгруппами (префикс «родитель / …»). */
   renameGroup: (oldName, newName) => {
     const n = newName.trim();
     if (!n || n === oldName) return;
     const c = get().cfg;
     const groups: Record<string, string> = {};
-    Object.entries(c.groups).forEach(([k, v]) => { groups[k] = v === oldName ? n : v; });
-    get().patch({ groups, groupOrder: c.groupOrder.map((g) => (g === oldName ? n : g)) });
+    Object.entries(c.groups).forEach(([k, v]) => {
+      if (v === oldName) groups[k] = n;
+      else if (v.startsWith(oldName + ' / ')) groups[k] = n + v.slice(oldName.length);
+      else groups[k] = v;
+    });
+    get().patch({ groups, groupOrder: c.groupOrder.map((g) => (g === oldName ? n : g.startsWith(oldName + ' / ') ? n + g.slice(oldName.length) : g)) });
   },
+  /* Удаление группы: позиции уходят в родительскую (или «Прочее»), подгруппы тоже. */
   deleteGroup: (name) => {
     const c = get().cfg;
+    const parent = name.includes(' / ') ? name.slice(0, name.lastIndexOf(' / ')) : 'Прочее';
     const groups: Record<string, string> = {};
-    Object.entries(c.groups).forEach(([k, v]) => { if (v !== name) groups[k] = v; });
-    get().patch({ groups, groupOrder: c.groupOrder.filter((g) => g !== name) });
+    Object.entries(c.groups).forEach(([k, v]) => {
+      if (v === name || v.startsWith(name + ' / ')) groups[k] = parent;
+      else groups[k] = v;
+    });
+    get().patch({ groups, groupOrder: c.groupOrder.filter((g) => g !== name && !g.startsWith(name + ' / ')) });
   },
   setPosOrder: (keys) => get().patch({ posOrder: keys }),
-  replace: (c) => { const n = { ...DEFAULT_ESTIMATE_CONFIG, ...c, renames: { ...(c.renames ?? {}) }, groups: { ...(c.groups ?? {}) }, extraWorks: [...(c.extraWorks ?? [])] }; persist(n); set({ cfg: n }); },
+  replace: (c) => { const n = { ...DEFAULT_ESTIMATE_CONFIG, ...c, renames: { ...(c.renames ?? {}) }, groups: { ...(c.groups ?? {}) }, extraWorks: [...(c.extraWorks ?? [])], favorites: [...(c.favorites ?? [])] }; persist(n); set({ cfg: n }); },
   resetAll: () => { persist(DEFAULT_ESTIMATE_CONFIG); set({ cfg: { ...DEFAULT_ESTIMATE_CONFIG } }); },
   resetCoefs: () => get().patch({ markupPercent: 0, laborK: 1, vatPercent: 0, roundQty: 0 }),
 }));
@@ -195,6 +212,7 @@ export function resolveEstimate(local: Estimate | undefined, cfg: EstimateConfig
     globalCustom: cfg.custom ?? [], localCustom: L.custom ?? [],
     markupPercent: mk.v, laborK: lk.v, vatPercent: vt.v, roundQty: rq.v,
     extraWorks: [...(cfg.extraWorks ?? [])],
+    favorites: [...(cfg.favorites ?? [])],
     priceSrc, workPriceSrc, buySrc, workBuySrc,
     coefSrc: { markup: mk.s, labor: lk.s, vat: vt.s, round: rq.s },
   };

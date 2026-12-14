@@ -4,6 +4,7 @@ import { useAppStore } from '../state/store';
 import { BUILD } from '../model/constants';
 import { useEstimateConfig } from '../state/estimateStore';
 import { useTelegram } from '../state/telegram';
+import { backupFileName, exportBackup, importBackup } from '../state/backup';
 import EstimateSettings from './EstimateSettings';
 
 export default function ProjectsList() {
@@ -14,6 +15,7 @@ export default function ProjectsList() {
   const restoreDeleted = useAppStore((s) => s.restoreDeleted);
   const lastDeleted = useAppStore((s) => s.lastDeleted);
   const importProject = useAppStore((s) => s.importProject);
+  const loadList = useAppStore((s) => s.loadList);
   const cfg = useEstimateConfig((s) => s.cfg);
   const recipients = useTelegram((s) => s.recipients);
   const [settings, setSettings] = useState(false);
@@ -23,7 +25,9 @@ export default function ProjectsList() {
   const [q, setQ] = useState('');
   const [sort, setSort] = useState<'updated' | 'name' | 'size'>('updated');
   const [filter, setFilter] = useState('Все');
+  const [busy, setBusy] = useState('');
   const fileRef = useRef<HTMLInputElement>(null);
+  const backupRef = useRef<HTMLInputElement>(null);
 
   const types = useMemo(() => ['Все', ...Array.from(new Set(projects.map((p) => p.objectType || 'Другое')))], [projects]);
   const shown = useMemo(() => {
@@ -49,6 +53,38 @@ export default function ProjectsList() {
     await openProject(await createProject(name.trim(), addr.trim(), type));
     setName(''); setAddr('');
   };
+  /* Полный бэкап: все проекты + все настройки (смета по умолчанию, Telegram, оформление). */
+  const doBackup = async () => {
+    setBusy('Готовлю бэкап…');
+    try {
+      const text = await exportBackup();
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(new Blob([text], { type: 'application/json' }));
+      a.download = backupFileName();
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(a.href), 1500);
+      setBusy('Бэкап сохранён: ' + a.download);
+    } catch (e) {
+      setBusy('');
+      alert('Не удалось создать бэкап: ' + (e instanceof Error ? e.message : String(e)));
+      return;
+    }
+    setBusy('');
+  };
+  const doRestore = async (f: File | null) => {
+    if (!f) return;
+    setBusy('Восстанавливаю…');
+    try {
+      const r = await importBackup(await f.text());
+      await loadList();
+      alert(`Восстановлено проектов: ${r.projects}. Страница перезагрузится, чтобы применить настройки.`);
+      window.location.reload();
+    } catch (e) {
+      alert('Файл не читается как бэкап ElectroCalc: ' + (e instanceof Error ? e.message : String(e)));
+    }
+    setBusy('');
+    if (backupRef.current) backupRef.current.value = '';
+  };
 
   return (
     <div className="page">
@@ -65,12 +101,21 @@ export default function ProjectsList() {
       <div className="card">
         <div className="row-between">
           <h2>Общие настройки сметы</h2>
-          <button className="btn" onClick={() => setSettings(true)}>Редактировать</button>
+          <div className="actions">
+            <button className="btn" onClick={() => setSettings(true)}>Редактировать</button>
+            <button className="btn" onClick={() => void doBackup()} disabled={!!busy}>📦 Полный бэкап</button>
+            <label className="btn" style={{ cursor: 'pointer' }}>Восстановить из бэкапа<input ref={backupRef} type="file" accept=".json" style={{ display: 'none' }} onChange={(e) => void doRestore(e.target.files?.[0] ?? null)} /></label>
+          </div>
         </div>
         <div className="muted small">
           Заданы цены: {Object.keys(cfg.prices).length} материалов и {Object.keys(cfg.workPrices).length} работ · общих строк: {cfg.custom.length} ·
-          наценка {cfg.markupPercent}% · работы ×{cfg.laborK.toFixed(2)} · НДС {cfg.vatPercent}% · получателей Telegram: {recipients.length}.
+          избранных: {cfg.favorites.length} · наценка {cfg.markupPercent}% · работы ×{cfg.laborK.toFixed(2)} · НДС {cfg.vatPercent}% · получателей Telegram: {recipients.length}.
           Эти значения применяются ко всем заказам; в заказе их можно переопределить под конкретный запрос.
+        </div>
+        <div className="muted small" style={{ marginTop: 6 }}>
+          Данные хранятся локально в браузере (IndexedDB + localStorage). «Полный бэкап» сохраняет все проекты и настройки одним файлом —
+          он нужен для переноса на другой компьютер или после установки приложения; восстановление перезагружает страницу.
+          {busy ? <b> {busy}</b> : null}
         </div>
       </div>
 

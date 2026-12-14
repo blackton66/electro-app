@@ -92,7 +92,6 @@ export function buildWorks(data: PlanData, calcs: CircuitCalc[], extra: ExtraWor
     'W-LIGHT': c.lights, 'W-BRA': c.bras, 'W-PANEL': 1, 'W-LINE': c.lines,
   };
   const base = WORK_CATALOG.map((w) => ({ code: w.code, name: w.name, unit: w.unit, qty: q[w.code] ?? 0 }));
-  /* Пользовательские работы: объём по плану не считается, количество задаётся в заказе. */
   extra.forEach((w) => base.push({ code: w.code, name: w.name, unit: w.unit, qty: 0 }));
   return base;
 }
@@ -142,6 +141,8 @@ export interface Effective {
   renames: Record<string, string>;
   markupPercent: number; laborK: number; vatPercent: number; roundQty: number;
   extraWorks: ExtraWork[];
+  /* Позиции, помеченные избранными в смете по умолчанию: всегда попадают в смету заказа. */
+  favorites: string[];
   priceSrc: Record<string, Src>; workPriceSrc: Record<string, Src>;
   buySrc: Record<string, Src>; workBuySrc: Record<string, Src>;
   coefSrc: { markup: Src; labor: Src; vat: Src; round: Src };
@@ -180,7 +181,6 @@ export function buildEstimate(data: PlanData, calcs: CircuitCalc[], eff: Effecti
       priceSrc: eff.workPriceSrc[w.code] ?? 'default', qtySrc: ov === undefined ? 'calc' : (eff.workBuySrc[w.code] ?? 'global'), custom: false, globalRow: false, renamed: !!eff.renames[key],
     });
   }
-  /* Ручной ввод: подъездный щит → квартирный, кабель 6 мм². Две строки: работа и кабель. */
   const inputM = Math.max(0, data.estimate?.inputM ?? 0);
   if (inputM > 0) {
     const wKey = 'w:' + INPUT_WORK_CODE;
@@ -220,13 +220,14 @@ export function buildEstimate(data: PlanData, calcs: CircuitCalc[], eff: Effecti
   return { lines, totals: { mat, work, markup, laborAdj, vat, total: mat + markup + work + vat } };
 }
 
-/* Состав сметы заказа: ручной режим (по умолчанию) — только добавленные строки расчёта + свои строки;
+/* Состав сметы заказа: ручной режим (по умолчанию) — избранные + отмеченные строки расчёта + свои строки;
    авторежим — все строки расчёта кроме скрытых. Строки ввода присутствуют всегда, пока задана длина. */
 export function composeEstimate(data: PlanData, calcs: CircuitCalc[], eff: Effective): { lines: EstLine[]; totals: EstTotals } {
   const full = buildEstimate(data, calcs, eff);
   const manual = data.estimate?.manual !== false;
   const picked = new Set(data.estimate?.picked ?? []);
-  const lines = full.lines.filter((l) => (l.custom || isInputLine(l.key) ? true : manual ? picked.has(l.key) : true));
+  const fav = new Set(eff.favorites);
+  const lines = full.lines.filter((l) => (l.custom || isInputLine(l.key) ? true : manual ? (picked.has(l.key) || fav.has(l.key)) : true));
   const mat = lines.filter((l) => l.section === 'mat').reduce((s, l) => s + l.sum, 0);
   const workBase = lines.filter((l) => l.section === 'work').reduce((s, l) => s + l.sum, 0);
   const markup = mat * (eff.markupPercent / 100);

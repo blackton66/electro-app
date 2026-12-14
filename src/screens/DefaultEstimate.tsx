@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useMemo, useState, type ReactNode } from 'react';
 import type { EstimateRow } from '../model/types';
 import { DEFAULT_MATERIAL_PRICES, ESTIMATE_TEMPLATES, composeEstimate } from '../calc/prices';
 import { calcAll } from '../calc/electric';
@@ -14,7 +14,6 @@ import NumInput from '../ui/NumInput';
 type Tab = 'mat' | 'work' | 'custom' | 'preview';
 interface Pos { key: string; section: 'mat' | 'work' | 'custom'; name: string; base: string; unit: string; def: number; price: number; hidden: boolean; extra: boolean; rowId?: string; qty?: number; }
 
-/* Чекбокс в одну строку: класс check (конвенция index.css) + inline row-direction как страховка. */
 const chkLabel: React.CSSProperties = { display: 'flex', flexDirection: 'row', alignItems: 'center', gap: 8, justifyContent: 'flex-start', textAlign: 'left', cursor: 'pointer', fontSize: 12.5, color: '#2b2620', margin: '6px 0 3px', lineHeight: 1.3, fontWeight: 500 };
 const chkBox: React.CSSProperties = { width: 15, height: 15, flex: '0 0 15px', margin: 0, accentColor: '#c2622c', cursor: 'pointer', display: 'inline-block' };
 
@@ -34,7 +33,6 @@ const PAGE_CSS = `
 .de-side h5{margin:12px 0 6px;font-size:10.5px;letter-spacing:1px;text-transform:uppercase;color:#c2622c}
 .de-side h5:first-child{margin-top:0}
 .de-side label:not(.check){display:block;font-size:11.5px;color:#6f6455;margin:8px 0 3px;text-align:left}
-/* Страховка: любой чекбокс-лейбл на странице — строка, поверх глобального label{flex-direction:column}. */
 .de-page label.check,.de-page label:has(> input[type=checkbox]){display:flex !important;flex-direction:row !important;align-items:center !important;justify-content:flex-start !important;text-align:left !important;gap:8px !important}
 .de-page label.check > input[type=checkbox],.de-page label:has(> input[type=checkbox]) > input[type=checkbox]{width:15px !important;height:15px !important;flex:0 0 15px !important;margin:0 !important;accent-color:#c2622c !important;display:inline-block !important}
 .de-tabs{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:12px}
@@ -46,6 +44,7 @@ const PAGE_CSS = `
 .de-page .de-card td input[type=number]{max-width:120px}
 .de-page .de-card table{table-layout:auto}
 .de-page .de-card th:first-child,.de-page .de-card td:first-child{width:26px}
+.de-fav{color:#b8860b}
 @media(max-width:900px){.de-body{grid-template-columns:1fr}.de-side{display:none}}
 `;
 
@@ -56,6 +55,7 @@ export default function DefaultEstimate({ onBack }: { onBack: () => void }) {
   const setWorkPrice = useEstimateConfig((s) => s.setWorkPrice);
   const setRename = useEstimateConfig((s) => s.setRename);
   const toggleHidden = useEstimateConfig((s) => s.toggleHidden);
+  const toggleFavorite = useEstimateConfig((s) => s.toggleFavorite);
   const addMaterial = useEstimateConfig((s) => s.addMaterial);
   const removeMaterial = useEstimateConfig((s) => s.removeMaterial);
   const addWork = useEstimateConfig((s) => s.addWork);
@@ -76,9 +76,12 @@ export default function DefaultEstimate({ onBack }: { onBack: () => void }) {
   const [tab, setTab] = useState<Tab>('mat');
   const [q, setQ] = useState('');
   const [showHidden, setShowHidden] = useState(true);
+  const [favOnly, setFavOnly] = useState(false);
   const [grouped, setGrouped] = useState(true);
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
   const [newGroup, setNewGroup] = useState('');
+  const [subFor, setSubFor] = useState<string | null>(null);
+  const [subVal, setSubVal] = useState('');
   const [newName, setNewName] = useState('');
   const [newSec, setNewSec] = useState<'mat' | 'work'>('work');
   const [newUnit, setNewUnit] = useState('шт');
@@ -93,6 +96,8 @@ export default function DefaultEstimate({ onBack }: { onBack: () => void }) {
   const [tgOpen, setTgOpen] = useState(false);
   const [previewId, setPreviewId] = useState('');
   const [msg, setMsg] = useState('');
+
+  const favSet = useMemo(() => new Set(cfg.favorites), [cfg.favorites]);
 
   const positions: Pos[] = useMemo(() => {
     const mats: Pos[] = materialCatalog(cfg).map((n) => ({
@@ -116,7 +121,10 @@ export default function DefaultEstimate({ onBack }: { onBack: () => void }) {
 
   const groupOf = (p: Pos) => cfg.groups[p.key] ?? classifyItem(p.base, p.section);
   const tabPos = positions.filter((p) => p.section === (tab === 'custom' ? 'custom' : tab === 'preview' ? 'mat' : tab));
-  const visible = tabPos.filter((p) => (showHidden || !p.hidden) && (!q.trim() || p.name.toLowerCase().includes(q.trim().toLowerCase()) || groupOf(p).toLowerCase().includes(q.trim().toLowerCase())));
+  const visible = tabPos.filter((p) =>
+    (showHidden || !p.hidden) &&
+    (!favOnly || favSet.has(p.key)) &&
+    (!q.trim() || p.name.toLowerCase().includes(q.trim().toLowerCase()) || groupOf(p).toLowerCase().includes(q.trim().toLowerCase())));
   const groups = useMemo(() => {
     const present = [...new Set(visible.map(groupOf))];
     const ordered = DEFAULT_GROUPS.filter((g) => present.includes(g));
@@ -143,6 +151,15 @@ export default function DefaultEstimate({ onBack }: { onBack: () => void }) {
     positions.forEach((p) => { map[p.key] = classifyItem(p.base, p.section); });
     setGroups(map);
     setMsg('Позиции разложены по группам по типу');
+  };
+  const createSub = (parent: string) => {
+    const n = subVal.trim();
+    if (!n) return;
+    const path = parent + ' / ' + n;
+    if (!cfg.groupOrder.includes(path)) patch({ groupOrder: [...cfg.groupOrder, path] });
+    setSubFor(null); setSubVal('');
+    setCollapsed((s) => ({ ...s, [parent]: false, [path]: false }));
+    setMsg(`Подгруппа «${n}» создана в «${parent}» — перетащите позиции за ⠿`);
   };
   const createPos = () => {
     const name = newName.trim();
@@ -199,67 +216,111 @@ export default function DefaultEstimate({ onBack }: { onBack: () => void }) {
         <tr>
           <th style={{ width: 26 }}></th><th>Позиция / своё название</th><th style={{ width: 56 }}>Ед.</th>
           <th style={{ width: 88 }}>Встроенная, ₽</th><th style={{ width: 108 }}>Цена по умолч., ₽</th>
-          <th style={{ width: 84 }}>В смете</th><th style={{ width: 148 }}>Группа</th><th style={{ width: 78 }}></th>
+          <th style={{ width: 84 }}>В смете</th><th style={{ width: 40 }}>Изм.</th><th style={{ width: 148 }}>Группа</th><th style={{ width: 96 }}></th>
         </tr>
       </thead>
       <tbody>
-        {rows.map((p) => (
-          <tr key={p.key}
-            className={(dragKey === p.key ? 'drag' : '') + (overRow === p.key ? ' over' : '')}
-            onDragOver={(e) => { e.preventDefault(); setOverRow(p.key); }}
-            onDragLeave={() => setOverRow((v) => (v === p.key ? null : v))}
-            onDrop={(e) => { e.preventDefault(); if (dragKey) reorder(dragKey, p.key); setDragKey(null); setOverRow(null); }}
-          >
-            <td>
-              <span className="grip" title="Тяните, чтобы изменить порядок/группу" draggable
-                onDragStart={(e) => { setDragKey(p.key); e.dataTransfer.setData('text/plain', p.key); e.dataTransfer.effectAllowed = 'move'; }}
-                onDragEnd={() => { setDragKey(null); setOverRow(null); setOverGroup(null); }}>⠿</span>
-            </td>
-            <td>
-              <input type="text" title={p.name} value={p.name} onChange={(e) => {
-                if (p.section === 'custom' && p.rowId) patchCustom(p.rowId, { name: e.target.value });
-                else setRename(p.key, e.target.value === p.base ? null : e.target.value);
-              }} />
-              {p.section === 'custom' && <div className="muted">общая строка · кол-во {p.qty}</div>}
-            </td>
-            <td>{p.section === 'custom' && p.rowId
-              ? <input type="text" value={p.unit} onChange={(e) => patchCustom(p.rowId!, { unit: e.target.value })} />
-              : p.unit}</td>
-            <td className="num">{p.def ? money(p.def) : '—'}</td>
-            <td>
-              <NumInput value={p.price} step={0.01} title="Цена по умолчанию; при стирании поле остаётся пустым" onCommit={(v) => commitPrice(p, v)} style={{ width: '100%' }} />
-            </td>
-            <td><button className={p.hidden ? 'btn mini dgr' : 'btn mini te'} onClick={() => toggleHidden(p.key)}>{p.hidden ? 'скрыта' : 'в смете'}</button></td>
-            <td>
-              <select value={groupOf(p)} onChange={(e) => move(p.key, e.target.value)} title={groupOf(p)}>
-                {[...new Set([...DEFAULT_GROUPS, ...groups, groupOf(p)])].map((g) => <option key={g} value={g}>{g}</option>)}
-              </select>
-            </td>
-            <td>
-              <div className="row" style={{ gap: 5 }}>
-                <button className="btn mini" title="Вернуть встроенную цену" onClick={() => {
-                  if (p.section === 'mat') setPrice(p.base, null);
-                  else if (p.section === 'work') setWorkPrice(p.key.slice(2), null);
-                }}>↺</button>
-                {p.extra && <button className="btn mini dgr" title="Удалить позицию из каталога" onClick={() => {
-                  if (p.section === 'custom' && p.rowId) removeCustom(p.rowId);
-                  else if (p.section === 'work') removeWork(p.key.slice(2));
-                  else removeMaterial(p.base);
-                }}>×</button>}
-              </div>
-            </td>
-          </tr>
-        ))}
+        {rows.map((p) => {
+          const fav = favSet.has(p.key);
+          return (
+            <tr key={p.key}
+              className={(dragKey === p.key ? 'drag' : '') + (overRow === p.key ? ' over' : '')}
+              onDragOver={(e) => { e.preventDefault(); setOverRow(p.key); }}
+              onDragLeave={() => setOverRow((v) => (v === p.key ? null : v))}
+              onDrop={(e) => { e.preventDefault(); if (dragKey) reorder(dragKey, p.key); setDragKey(null); setOverRow(null); }}
+            >
+              <td>
+                <span className="grip" title="Тяните, чтобы изменить порядок/группу" draggable
+                  onDragStart={(e) => { setDragKey(p.key); e.dataTransfer.setData('text/plain', p.key); e.dataTransfer.effectAllowed = 'move'; }}
+                  onDragEnd={() => { setDragKey(null); setOverRow(null); setOverGroup(null); }}>⠿</span>
+              </td>
+              <td>
+                <input type="text" title={p.name} value={p.name} onChange={(e) => {
+                  if (p.section === 'custom' && p.rowId) patchCustom(p.rowId, { name: e.target.value });
+                  else setRename(p.key, e.target.value === p.base ? null : e.target.value);
+                }} />
+                {fav && <span className="pill ok de-fav" style={{ marginLeft: 6, padding: '1px 7px' }}>★ в каждом заказе</span>}
+                {p.section === 'custom' && <div className="muted">общая строка · кол-во {p.qty}</div>}
+              </td>
+              <td>{p.section === 'custom' && p.rowId
+                ? <input type="text" value={p.unit} onChange={(e) => patchCustom(p.rowId!, { unit: e.target.value })} />
+                : p.unit}</td>
+              <td className="num">{p.def ? money(p.def) : '—'}</td>
+              <td>
+                <NumInput value={p.price} step={0.01} title="Цена по умолчанию; при стирании поле остаётся пустым" onCommit={(v) => commitPrice(p, v)} style={{ width: '100%' }} />
+              </td>
+              <td><button className={p.hidden ? 'btn mini dgr' : 'btn mini te'} onClick={() => toggleHidden(p.key)}>{p.hidden ? 'скрыта' : 'в смете'}</button></td>
+              <td><button className={fav ? 'btn mini te' : 'btn mini'} title={fav ? 'Убрать из избранного (не добавлять в каждый заказ)' : 'В избранное: позиция всегда попадает в смету заказа'} onClick={() => toggleFavorite(p.key)}>{fav ? '★' : '☆'}</button></td>
+              <td>
+                <select value={groupOf(p)} onChange={(e) => move(p.key, e.target.value)} title={groupOf(p)}>
+                  {[...new Set([...DEFAULT_GROUPS, ...groups, groupOf(p)])].map((g) => <option key={g} value={g}>{g}</option>)}
+                </select>
+              </td>
+              <td>
+                <div className="row" style={{ gap: 5 }}>
+                  <button className="btn mini" title="Вернуть встроенную цену" onClick={() => {
+                    if (p.section === 'mat') setPrice(p.base, null);
+                    else if (p.section === 'work') setWorkPrice(p.key.slice(2), null);
+                  }}>↺</button>
+                  {p.extra && <button className="btn mini dgr" title="Удалить позицию из каталога" onClick={() => {
+                    if (p.section === 'custom' && p.rowId) removeCustom(p.rowId);
+                    else if (p.section === 'work') removeWork(p.key.slice(2));
+                    else removeMaterial(p.base);
+                  }}>×</button>}
+                </div>
+              </td>
+            </tr>
+          );
+        })}
       </tbody>
     </table>
   );
+
+  /* Вложенные группы: путь «Родитель / Подгруппа», отрисовка рекурсией с отступом. */
+  const renderGroup = (path: string, depth: number): ReactNode => {
+    const rows = visible.filter((p) => groupOf(p) === path);
+    const children = groups.filter((g) => g.startsWith(path + ' / '));
+    const open = !collapsed[path];
+    return (
+      <div key={path} style={depth ? { marginLeft: depth * 18 } : undefined}>
+        <div className={'de-gh' + (open ? ' open' : '') + (overGroup === path ? ' over' : '')}
+          onClick={() => setCollapsed((s) => ({ ...s, [path]: !s[path] }))}
+          onDragOver={(e) => { e.preventDefault(); setOverGroup(path); }}
+          onDragLeave={() => setOverGroup((v) => (v === path ? null : v))}
+          onDrop={(e) => { e.preventDefault(); if (dragKey) move(dragKey, path); setDragKey(null); setOverGroup(null); }}>
+          <span className="car">▶</span>
+          {renaming === path
+            ? <input type="text" value={renameVal} autoFocus onClick={(e) => e.stopPropagation()} onChange={(e) => setRenameVal(e.target.value)} onBlur={() => { renameGroup(path, renameVal); setRenaming(null); }} onKeyDown={(e) => { if (e.key === 'Enter') { renameGroup(path, renameVal); setRenaming(null); } }} style={{ width: 240 }} />
+            : <b>{path.split(' / ').pop()}</b>}
+          {depth > 0 && <span className="muted" style={{ fontSize: 10.5 }}>подгруппа · {path.split(' / ')[0]}</span>}
+          <span className="cnt">{rows.length}</span>
+          <span className="row" style={{ gap: 5 }} onClick={(e) => e.stopPropagation()}>
+            <button className="btn mini" title="Создать подгруппу внутри" onClick={() => { setSubFor(path); setSubVal(''); setCollapsed((s) => ({ ...s, [path]: false })); }}>＋</button>
+            <button className="btn mini" title="Переименовать группу" onClick={() => { setRenaming(path); setRenameVal(path.split(' / ').pop() ?? path); }}>✎</button>
+            <button className="btn mini dgr" title="Удалить группу (позиции уйдут в родительскую)" onClick={() => deleteGroup(path)}>×</button>
+          </span>
+        </div>
+        {subFor === path && (
+          <div className="row" style={{ margin: '6px 0 6px 18px' }} onClick={(e) => e.stopPropagation()}>
+            <input type="text" value={subVal} placeholder="Название подгруппы, напр. «Автоматы 2-полюсные»" onChange={(e) => setSubVal(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') createSub(path); }} style={{ width: 300 }} />
+            <button className="btn mini te" disabled={!subVal.trim()} onClick={() => createSub(path)}>Создать подгруппу</button>
+            <button className="btn mini" onClick={() => setSubFor(null)}>отмена</button>
+          </div>
+        )}
+        {open && rows.length > 0 && renderTable(rows)}
+        {open && rows.length === 0 && children.length === 0 && <div className="muted" style={{ padding: '6px 10px' }}>Пусто — перетащите сюда позиции за ⠿.</div>}
+        {open && children.map((c) => renderGroup(c, depth + 1))}
+      </div>
+    );
+  };
+  const topGroups = groups.filter((g) => !g.includes(' / '));
 
   return (
     <div className="de-page">
       <style>{EST_CSS}{PAGE_CSS}</style>
       <div className="de-top">
         <button className="btn" onClick={onBack}>← Назад</button>
-        <div><div className="t">Смета по умолчанию</div><div className="s">Действует для всех заказов · из неё вручную собирается смета объекта</div></div>
+        <div><div className="t">Смета по умолчанию</div><div className="s">Действует для всех заказов · избранное (★) попадает в каждый заказ автоматически</div></div>
         <span style={{ flex: 1 }} />
         {msg && <span className="pill ok">{msg}</span>}
         <button className="btn" onClick={() => setTgOpen(true)}>Получатели и токен</button>
@@ -287,6 +348,7 @@ export default function DefaultEstimate({ onBack }: { onBack: () => void }) {
           <h5>Поиск и вид</h5>
           <input type="text" value={q} placeholder="Поиск по названию / группе" onChange={(e) => setQ(e.target.value)} />
           <label className="check" style={chkLabel}><input style={chkBox} type="checkbox" checked={showHidden} onChange={(e) => setShowHidden(e.target.checked)} /><span>показывать скрытые позиции</span></label>
+          <label className="check" style={chkLabel}><input style={chkBox} type="checkbox" checked={favOnly} onChange={(e) => setFavOnly(e.target.checked)} /><span>только избранные (★)</span></label>
           <label className="check" style={chkLabel}><input style={chkBox} type="checkbox" checked={grouped} onChange={(e) => setGrouped(e.target.checked)} /><span>группировать по типу</span></label>
           <div className="row" style={{ marginTop: 8 }}>
             <button className="btn mini" onClick={() => setCollapsed(Object.fromEntries(groups.map((g) => [g, true])))}>Свернуть все</button>
@@ -294,11 +356,12 @@ export default function DefaultEstimate({ onBack }: { onBack: () => void }) {
           </div>
           <div className="row" style={{ marginTop: 6 }}><button className="btn mini te" onClick={autoGroup}>Автогруппы по типу</button></div>
 
-          <h5>Группы</h5>
-          <input type="text" value={newGroup} placeholder="Новая группа…" onChange={(e) => setNewGroup(e.target.value)} />
+          <h5>Группы и подгруппы</h5>
+          <input type="text" value={newGroup} placeholder="Новая группа верхнего уровня…" onChange={(e) => setNewGroup(e.target.value)} />
           <div className="row" style={{ marginTop: 6 }}>
-            <button className="btn mini" disabled={!newGroup.trim()} onClick={() => { patch({ groupOrder: [...cfg.groupOrder, newGroup.trim()] }); setNewGroup(''); setMsg(`Группа «${newGroup.trim()}» создана — перетащите в неё позиции за ⠿ или выберите группу в строке`); }}>Создать</button>
+            <button className="btn mini" disabled={!newGroup.trim()} onClick={() => { patch({ groupOrder: [...cfg.groupOrder, newGroup.trim()] }); setNewGroup(''); setMsg(`Группа «${newGroup.trim()}» создана`); }}>Создать</button>
           </div>
+          <div className="muted small" style={{ marginTop: 6 }}>Подгруппы создаются кнопкой ＋ в заголовке группы (например «Автоматика и защита / 1-полюсные»). Переименование группы переименовает и её подгруппы; удаление переносит позиции в родительскую.</div>
 
           <h5>Новая позиция каталога</h5>
           <label>Название</label>
@@ -314,8 +377,8 @@ export default function DefaultEstimate({ onBack }: { onBack: () => void }) {
           <NumInput value={newPrice} min={0} step={1} onCommit={(v) => setNewPrice(v)} style={{ width: '100%' }} />
           <button className="btn pri" style={{ width: '100%', marginTop: 8 }} disabled={!newName.trim()} onClick={createPos}>Добавить позицию</button>
           <div className="muted small" style={{ marginTop: 6 }}>
-            Работа встаёт в каталог работ (вкладка «Работы»), материал — в каталог материалов; группа присваивается по типу автоматически,
-            изменить можно перетаскиванием за ⠿ или селектом «Группа». Количество работ задаётся в конкретном заказе.
+            Работа встаёт в каталог работ, материал — в каталог материалов; группа присваивается по типу, меняется перетаскиванием за ⠿ или селектом.
+            Звёздочка ★ в строке — «избранное»: позиция автоматически добавляется в смету каждого заказа.
           </div>
 
           <h5>Шаблоны строк</h5>
@@ -346,38 +409,10 @@ export default function DefaultEstimate({ onBack }: { onBack: () => void }) {
 
           {(tab === 'mat' || tab === 'work' || tab === 'custom') && (
             <div className="de-card">
-              <h4>{tab === 'mat' ? 'Материалы' : tab === 'work' ? 'Работы' : 'Общие строки'} по умолчанию<span className="n">{visible.length}</span></h4>
-              <div className="muted" style={{ marginBottom: 8 }}>Тяните строку за ⠿ на заголовок группы (сменится группа) или на другую строку (порядок и группа). Поля ввода работают как обычно: текст выделяется мышью.</div>
+              <h4>{tab === 'mat' ? 'Материалы' : tab === 'work' ? 'Работы' : 'Общие строки'} по умолчанию<span className="n">{visible.length} · избранных {cfg.favorites.length}</span></h4>
+              <div className="muted" style={{ marginBottom: 8 }}>Тяните строку за ⠿ на заголовок группы или подгруппы; ★ — избранное (всегда в смете заказа); текст в полях выделяется мышью.</div>
               {!grouped && <div className="scroll tall">{renderTable(visible)}</div>}
-              {grouped && (
-                <div className="scroll tall">
-                  {groups.map((g) => {
-                    const rows = visible.filter((p) => groupOf(p) === g);
-                    if (!rows.length) return null;
-                    const open = !collapsed[g];
-                    return (
-                      <div key={g}>
-                        <div className={'de-gh' + (open ? ' open' : '') + (overGroup === g ? ' over' : '')}
-                          onClick={() => setCollapsed((s) => ({ ...s, [g]: !s[g] }))}
-                          onDragOver={(e) => { e.preventDefault(); setOverGroup(g); }}
-                          onDragLeave={() => setOverGroup((v) => (v === g ? null : v))}
-                          onDrop={(e) => { e.preventDefault(); if (dragKey) move(dragKey, g); setDragKey(null); setOverGroup(null); }}>
-                          <span className="car">▶</span>
-                          {renaming === g
-                            ? <input type="text" value={renameVal} autoFocus onClick={(e) => e.stopPropagation()} onChange={(e) => setRenameVal(e.target.value)} onBlur={() => { renameGroup(g, renameVal); setRenaming(null); }} onKeyDown={(e) => { if (e.key === 'Enter') { renameGroup(g, renameVal); setRenaming(null); } }} style={{ width: 220 }} />
-                            : <b>{g}</b>}
-                          <span className="cnt">{rows.length}</span>
-                          <span className="row" style={{ gap: 5 }} onClick={(e) => e.stopPropagation()}>
-                            <button className="btn mini" onClick={() => { setRenaming(g); setRenameVal(g); }}>✎</button>
-                            <button className="btn mini dgr" onClick={() => deleteGroup(g)}>×</button>
-                          </span>
-                        </div>
-                        {open && renderTable(rows)}
-                      </div>
-                    );
-                  })}
-                </div>
-              )}
+              {grouped && <div className="scroll tall">{topGroups.map((g) => renderGroup(g, 0))}</div>}
             </div>
           )}
 
@@ -390,7 +425,7 @@ export default function DefaultEstimate({ onBack }: { onBack: () => void }) {
                     {projects.map((p) => <option key={p.id} value={p.id}>{p.name}{p.address ? ' · ' + p.address : ''}</option>)}
                   </select>
                 </div>
-                <span className="muted">Показан состав сметы заказа (выбранные строки) с общими настройками и правками заказа.</span>
+                <span className="muted">Состав сметы заказа: избранные (★) + отмеченные позиции + свои строки, с общими настройками и правками заказа.</span>
               </div>
               {preview ? (
                 <>
@@ -427,7 +462,7 @@ export default function DefaultEstimate({ onBack }: { onBack: () => void }) {
       </div>
 
       <div className="de-status">
-        Общих цен: {Object.keys(cfg.prices).length} материалов · {Object.keys(cfg.workPrices).length} работ · переименований {Object.keys(cfg.renames).length} · скрыто {cfg.hidden.length} · групп {Object.keys(cfg.groups).length} · своих работ {cfg.extraWorks.length} · наценка {cfg.markupPercent}% · работы ×{cfg.laborK.toFixed(2)} · НДС {cfg.vatPercent}%
+        Общих цен: {Object.keys(cfg.prices).length} материалов · {Object.keys(cfg.workPrices).length} работ · переименований {Object.keys(cfg.renames).length} · скрыто {cfg.hidden.length} · групп {Object.keys(cfg.groups).length} · своих работ {cfg.extraWorks.length} · избранных {cfg.favorites.length} · наценка {cfg.markupPercent}% · работы ×{cfg.laborK.toFixed(2)} · НДС {cfg.vatPercent}%
       </div>
 
       <ExcelImport open={xl} onClose={() => setXl(false)} matLines={slim('mat')} workLines={slim('work')} />
@@ -443,7 +478,7 @@ export default function DefaultEstimate({ onBack }: { onBack: () => void }) {
   );
 }
 
-/* Выбор позиций сметы по умолчанию для заказа. */
+/* Выбор позиций сметы по умолчанию для заказа; избранные (★) включены всегда и заблокированы. */
 export function PositionsPicker({ open, onClose, onAdd, existing, picked, onPick }: {
   open: boolean; onClose: () => void; onAdd?: (rows: EstimateRow[]) => void; existing: string[];
   picked?: string[]; onPick?: (keys: string[]) => void;
@@ -457,8 +492,13 @@ export function PositionsPicker({ open, onClose, onAdd, existing, picked, onPick
   const [prevOpen, setPrevOpen] = useState(false);
   if (open !== prevOpen) {
     setPrevOpen(open);
-    if (open) setSel(() => (onPick ? Object.fromEntries((picked ?? []).map((k) => [k, true])) : {}));
+    if (open) {
+      const base = onPick ? Object.fromEntries((picked ?? []).map((k) => [k, true])) : {};
+      cfg.favorites.forEach((k) => { base[k] = true; });
+      setSel(() => base);
+    }
   }
+  const favSet = useMemo(() => new Set(cfg.favorites), [cfg.favorites]);
 
   const rows = useMemo(() => {
     const mats = materialCatalog(cfg).filter((n) => !cfg.hidden.includes('m:' + n)).map((n) => ({
@@ -485,7 +525,7 @@ export function PositionsPicker({ open, onClose, onAdd, existing, picked, onPick
     <Dialog
       title={onPick ? 'Состав сметы заказа' : 'Позиции из сметы по умолчанию'}
       sub={onPick
-        ? 'Отметьте строки расчёта проекта: количество и цена подтянутся автоматически. Снятие галочки убирает строку из сметы.'
+        ? 'Отметьте строки расчёта проекта: количество и цена подтянутся автоматически. Позиции со ★ — избранные, они в смете всегда.'
         : 'Отметьте нужные позиции и количества — они добавятся в смету этого заказа.'}
       onClose={onClose}
       footer={<>
@@ -501,7 +541,7 @@ export function PositionsPicker({ open, onClose, onAdd, existing, picked, onPick
       </>}
     >
       <div className="de-card">
-        <h4>Каталог сметы по умолчанию<span className="n">{rows.length}</span></h4>
+        <h4>Каталог сметы по умолчанию<span className="n">{rows.length} · ★ {cfg.favorites.length}</span></h4>
         <div className="row" style={{ marginBottom: 9 }}>
           <div style={{ flex: '1 1 220px' }}><input type="text" value={q} placeholder="Поиск…" onChange={(e) => setQ(e.target.value)} /></div>
           <div style={{ width: 170 }}>
@@ -520,23 +560,29 @@ export function PositionsPicker({ open, onClose, onAdd, existing, picked, onPick
               <div key={g}>
                 <div className={'de-gh' + (isOpen ? ' open' : '')} onClick={() => setCollapsed((s) => ({ ...s, [g]: !s[g] }))}>
                   <span className="car">▶</span><b>{g}</b><span className="cnt">{list.length}</span>
-                  <button className="btn mini" onClick={(e) => { e.stopPropagation(); setSel((s) => ({ ...s, ...Object.fromEntries(list.map((r) => [r.key, true])) })); }}>выбрать все</button>
+                  <button className="btn mini" onClick={(e) => { e.stopPropagation(); setSel((s) => ({ ...s, ...Object.fromEntries(list.filter((r) => !favSet.has(r.key)).map((r) => [r.key, true])) })); }}>выбрать все</button>
                 </div>
                 {isOpen && (
                   <table>
                     <thead><tr><th style={{ width: 34 }}></th><th>Позиция</th><th style={{ width: 64 }}>Ед.</th><th style={{ width: 96 }}>Цена, ₽</th><th style={{ width: 90 }}>Кол-во</th></tr></thead>
                     <tbody>
-                      {list.map((r) => (
-                        <tr key={r.key}>
-                          <td><input style={chkBox} type="checkbox" checked={!!sel[r.key]} onChange={(e) => setSel((s) => ({ ...s, [r.key]: e.target.checked }))} /></td>
-                          <td>{r.name}{existing.includes(r.name) && <span className="pill ok" style={{ marginLeft: 6, padding: '1px 7px' }}>уже в заказе</span>}</td>
-                          <td>{r.unit}</td>
-                          <td className="num">{money(r.price)}</td>
-                          <td>{onPick
-                            ? <span className="muted">из проекта</span>
-                            : <NumInput value={qty[r.key] ?? 1} min={0} step={0.5} onCommit={(v) => setQty((s) => ({ ...s, [r.key]: v }))} style={{ width: '100%' }} />}</td>
-                        </tr>
-                      ))}
+                      {list.map((r) => {
+                        const fav = favSet.has(r.key);
+                        return (
+                          <tr key={r.key}>
+                            <td>
+                              <input style={chkBox} type="checkbox" disabled={fav} checked={!!sel[r.key]} title={fav ? 'Избранное: всегда в смете' : undefined}
+                                onChange={(e) => setSel((s) => ({ ...s, [r.key]: e.target.checked }))} />
+                            </td>
+                            <td>{fav && <span className="de-fav" title="Избранное">★ </span>}{r.name}{existing.includes(r.name) && <span className="pill ok" style={{ marginLeft: 6, padding: '1px 7px' }}>уже в заказе</span>}</td>
+                            <td>{r.unit}</td>
+                            <td className="num">{money(r.price)}</td>
+                            <td>{onPick
+                              ? <span className="muted">из проекта</span>
+                              : <NumInput value={qty[r.key] ?? 1} min={0} step={0.5} onCommit={(v) => setQty((s) => ({ ...s, [r.key]: v }))} style={{ width: '100%' }} />}</td>
+                          </tr>
+                        );
+                      })}
                     </tbody>
                   </table>
                 )}
