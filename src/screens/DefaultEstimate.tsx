@@ -1,4 +1,4 @@
-import { useMemo, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import type { EstimateRow } from '../model/types';
 import { DEFAULT_MATERIAL_PRICES, ESTIMATE_TEMPLATES, composeEstimate } from '../calc/prices';
 import { calcAll } from '../calc/electric';
@@ -12,7 +12,16 @@ import { RecipientsDialog } from '../ui/TelegramDialogs';
 import NumInput from '../ui/NumInput';
 
 type Tab = 'mat' | 'work' | 'custom' | 'preview';
+type SortMode = 'name' | 'price' | 'manual';
 interface Pos { key: string; section: 'mat' | 'work' | 'custom'; name: string; base: string; unit: string; def: number; price: number; hidden: boolean; extra: boolean; rowId?: string; qty?: number; }
+
+const SORT_KEY = 'electrocalc.de.sort';
+const loadSort = (): SortMode => {
+  try {
+    const v = localStorage.getItem(SORT_KEY);
+    return v === 'price' || v === 'manual' ? v : 'name';
+  } catch { return 'name'; }
+};
 
 const chkLabel: React.CSSProperties = { display: 'flex', flexDirection: 'row', alignItems: 'center', gap: 8, justifyContent: 'flex-start', textAlign: 'left', cursor: 'pointer', fontSize: 12.5, color: '#2b2620', margin: '6px 0 3px', lineHeight: 1.3, fontWeight: 500 };
 const chkBox: React.CSSProperties = { width: 15, height: 15, flex: '0 0 15px', margin: 0, accentColor: '#c2622c', cursor: 'pointer', display: 'inline-block' };
@@ -77,6 +86,7 @@ export default function DefaultEstimate({ onBack }: { onBack: () => void }) {
   const projects = useAppStore((s) => s.projects);
 
   const [tab, setTab] = useState<Tab>('mat');
+  const [sortMode, setSortMode] = useState<SortMode>(loadSort);
   const [q, setQ] = useState('');
   const [showHidden, setShowHidden] = useState(false);
   const [favOnly, setFavOnly] = useState(false);
@@ -100,6 +110,8 @@ export default function DefaultEstimate({ onBack }: { onBack: () => void }) {
   const [tgOpen, setTgOpen] = useState(false);
   const [previewId, setPreviewId] = useState('');
   const [msg, setMsg] = useState('');
+
+  useEffect(() => { try { localStorage.setItem(SORT_KEY, sortMode); } catch { /* quota */ } }, [sortMode]);
 
   const favSet = useMemo(() => new Set(cfg.favorites), [cfg.favorites]);
   const listTab: 'mat' | 'work' | 'custom' = tab === 'custom' ? 'custom' : tab === 'work' ? 'work' : 'mat';
@@ -128,7 +140,6 @@ export default function DefaultEstimate({ onBack }: { onBack: () => void }) {
 
   /* Путь группы позиции всегда с префиксом её раздела: mat:: / work:: / custom:: */
   const groupOf = (p: Pos) => normGroup(cfg.groups[p.key] ?? classifyItem(p.base, p.section), p.section);
-  /* Объявлен ДО всех memo, которые его используют (иначе TDZ при рендере). */
   const dispPath = (p: string) => dispGroup(p);
   const groupName = (path: string) => dispPath(path).split(' / ').pop() ?? path;
   const groupRoot = (path: string) => dispPath(path).split(' / ')[0];
@@ -139,6 +150,16 @@ export default function DefaultEstimate({ onBack }: { onBack: () => void }) {
   const visibleAny = useMemo(() => positions.filter(matches), [positions, showHidden, favOnly, q, cfg.groups]); // eslint-disable-line react-hooks/exhaustive-deps
   const tabPos = positions.filter((p) => p.section === listTab);
   const visible = tabPos.filter(matches);
+
+  /* Сортировка внутри групп: по имени (по умолчанию), по цене или ручной порядок posOrder. */
+  const sortRows = (rows: Pos[]): Pos[] => {
+    if (sortMode === 'manual') return rows;
+    const c = [...rows];
+    if (sortMode === 'price') c.sort((a, b) => (a.price - b.price) || a.name.localeCompare(b.name, 'ru'));
+    else c.sort((a, b) => a.name.localeCompare(b.name, 'ru'));
+    return c;
+  };
+  const sortLabel = sortMode === 'name' ? 'по имени' : sortMode === 'price' ? 'по цене' : 'вручную (перетаскивание)';
 
   const groups = useMemo(() => {
     const directHere = new Set(visible.map(groupOf));
@@ -152,19 +173,17 @@ export default function DefaultEstimate({ onBack }: { onBack: () => void }) {
     const included = new Set<string>();
     const addWithAncestors = (p: string) => { included.add(p); ancestors(p).forEach((a) => included.add(a)); };
     directHere.forEach(addWithAncestors);
-    /* Позиции есть хотя бы в одном разделе (с учётом фильтров). */
     const itemsAnywhere = new Set(visibleAny.map(groupOf));
-    /* Legacy-имя (без ::) занято позициями хотя бы в одном разделе? */
     const legacyBusy = (raw: string) => ['mat', 'work', 'custom'].some((s) =>
       itemsAnywhere.has(s + '::' + raw) || [...itemsAnywhere].some((p) => p.startsWith(s + '::' + raw + ' / ')));
     cfg.groupOrder.forEach((e) => {
       const legacy = !e.includes('::');
       const norm = legacy ? listTab + '::' + e : e;
       if (included.has(norm)) return;
-      if (!legacy && norm.slice(0, norm.indexOf('::') + 2) !== listTab + '::') return; // пустая группа чужого раздела не показывается
-      if (itemsAnywhere.has(norm)) return; // группы с позициями уже добавлены выше
-      if (legacy && legacyBusy(e)) return; // legacy-дерево живёт в своём разделе(ах): здесь пустая копия не нужна
-      addWithAncestors(norm); // полностью пустые мишени: новые — в своём разделе, legacy — везде
+      if (!legacy && norm.slice(0, norm.indexOf('::') + 2) !== listTab + '::') return;
+      if (itemsAnywhere.has(norm)) return;
+      if (legacy && legacyBusy(e)) return;
+      addWithAncestors(norm);
     });
     const present = [...included];
     const ordered = DEFAULT_GROUPS.map((g) => listTab + '::' + g).filter((g) => present.includes(g));
@@ -185,6 +204,11 @@ export default function DefaultEstimate({ onBack }: { onBack: () => void }) {
     const t = positions.find((p) => p.key === targetKey);
     if (t) setGroup(key, groupOf(t));
     setMsg('Порядок и группа обновлены');
+  };
+  const dropOnRow = (targetKey: string) => {
+    if (!dragKey) return;
+    if (sortMode === 'manual') reorder(dragKey, targetKey);
+    else setMsg(`Сортировка внутри групп: ${sortLabel}. Включите режим «вручную», чтобы переставлять строки перетаскиванием.`);
   };
   const autoGroup = () => {
     const map: Record<string, string> = {};
@@ -290,10 +314,10 @@ export default function DefaultEstimate({ onBack }: { onBack: () => void }) {
               className={(dragKey === p.key ? 'drag' : '') + (overRow === p.key ? ' over' : '')}
               onDragOver={(e) => { e.preventDefault(); setOverRow(p.key); }}
               onDragLeave={() => setOverRow((v) => (v === p.key ? null : v))}
-              onDrop={(e) => { e.preventDefault(); if (dragKey) reorder(dragKey, p.key); setDragKey(null); setOverRow(null); }}
+              onDrop={(e) => { e.preventDefault(); dropOnRow(p.key); setDragKey(null); setOverRow(null); }}
             >
               <td>
-                <span className="grip" title="Тяните, чтобы изменить порядок/группу" draggable
+                <span className="grip" title={sortMode === 'manual' ? 'Тяните, чтобы изменить порядок/группу' : 'Тяните на заголовок группы, чтобы сменить группу (порядок задаёт сортировка)'} draggable
                   onDragStart={(e) => { setDragKey(p.key); e.dataTransfer.setData('text/plain', p.key); e.dataTransfer.effectAllowed = 'move'; }}
                   onDragEnd={() => { setDragKey(null); setOverRow(null); setOverGroup(null); }}>⠿</span>
               </td>
@@ -373,7 +397,7 @@ export default function DefaultEstimate({ onBack }: { onBack: () => void }) {
             <button className="btn mini" onClick={() => setSubFor(null)}>отмена</button>
           </div>
         )}
-        {open && rows.length > 0 && renderTable(rows)}
+        {open && rows.length > 0 && renderTable(sortRows(rows))}
         {open && rows.length === 0 && children.length === 0 && <div className="muted" style={{ padding: '6px 10px' }}>Пусто — перетащите сюда позиции за ⠿ или удалите группу кнопкой ×.</div>}
         {open && children.map((c) => renderGroup(c, depth + 1))}
       </div>
@@ -416,19 +440,25 @@ export default function DefaultEstimate({ onBack }: { onBack: () => void }) {
           <label className="check" style={chkLabel}><input style={chkBox} type="checkbox" checked={showHidden} onChange={(e) => setShowHidden(e.target.checked)} /><span>показывать скрытые позиции</span></label>
           <label className="check" style={chkLabel}><input style={chkBox} type="checkbox" checked={favOnly} onChange={(e) => setFavOnly(e.target.checked)} /><span>только избранные (★)</span></label>
           <label className="check" style={chkLabel}><input style={chkBox} type="checkbox" checked={grouped} onChange={(e) => setGrouped(e.target.checked)} /><span>группировать по типу</span></label>
+          <label>Сортировка внутри групп</label>
+          <select value={sortMode} onChange={(e) => setSortMode(e.target.value as SortMode)}>
+            <option value="name">По имени (А→Я)</option>
+            <option value="price">По цене (возрастание)</option>
+            <option value="manual">Вручную (порядок перетаскивания)</option>
+          </select>
           <div className="row" style={{ marginTop: 8 }}>
             <button className="btn mini" onClick={() => setOpenMap((m) => ({ ...m, [tab]: {} }))}>Свернуть все</button>
             <button className="btn mini" onClick={() => setOpenMap((m) => ({ ...m, [tab]: Object.fromEntries(groups.map((g) => [g, true])) }))}>Развернуть все</button>
           </div>
           <div className="row" style={{ marginTop: 6 }}><button className="btn mini te" onClick={autoGroup}>Автогруппы по типу</button></div>
-          <div className="muted small" style={{ marginTop: 6 }}>Свёрнутость запоминается отдельно для каждой вкладки; при открытии окна всё свёрнуто.</div>
+          <div className="muted small" style={{ marginTop: 6 }}>Свёрнутость и сортировка запоминаются отдельно; при открытии окна группы свёрнуты, сортировка — {sortLabel}.</div>
 
           <h5>Группы и подгруппы</h5>
           <input type="text" value={newGroup} placeholder="Новая группа в этом разделе…" onChange={(e) => setNewGroup(e.target.value)} />
           <div className="row" style={{ marginTop: 6 }}>
             <button className="btn mini" disabled={!newGroup.trim()} onClick={createTop}>Создать</button>
           </div>
-          <div className="muted small" style={{ marginTop: 6 }}>Группы принадлежат разделу вкладки: одно имя в разных разделах — разные группы. Кнопка × удаляет группу раздела и её старые дубли-записи без префикса, поэтому «не удаляемые» ранее группы теперь убираются за один клик.</div>
+          <div className="muted small" style={{ marginTop: 6 }}>Группы принадлежат разделу вкладки: одно имя в разных разделах — разные группы. Кнопка × удаляет группу раздела и её старые дубли-записи без префикса за один клик.</div>
 
           <h5>Новая позиция каталога</h5>
           <label>Название</label>
@@ -475,13 +505,13 @@ export default function DefaultEstimate({ onBack }: { onBack: () => void }) {
 
           {(tab === 'mat' || tab === 'work' || tab === 'custom') && (
             <div className="de-card">
-              <h4>{tab === 'mat' ? 'Материалы' : tab === 'work' ? 'Работы' : 'Общие строки'} по умолчанию<span className="n">{visible.length} · избранных {cfg.favorites.length}</span></h4>
+              <h4>{tab === 'mat' ? 'Материалы' : tab === 'work' ? 'Работы' : 'Общие строки'} по умолчанию<span className="n">{visible.length} · избранных {cfg.favorites.length} · сортировка {sortLabel}</span></h4>
               <div className="muted" style={{ marginBottom: 8 }}>
                 {tab === 'custom'
                   ? 'Общие строки (транспортные, накладные, комплекты) в смете заказа и в документе идут обособленным разделом «Прочее», не смешиваясь с материалами и работами.'
                   : 'Название правится прямо в строке (рамка появится при наведении); тяните за ⠿ на заголовок группы или подгруппы своего раздела; ★ — избранное.'}
               </div>
-              {!grouped && <div className="scroll tall">{renderTable(visible)}</div>}
+              {!grouped && <div className="scroll tall">{renderTable(sortRows(visible))}</div>}
               {grouped && <div className="scroll tall">{topGroups.map((g) => renderGroup(g, 0))}</div>}
             </div>
           )}
@@ -550,7 +580,7 @@ export default function DefaultEstimate({ onBack }: { onBack: () => void }) {
   );
 }
 
-/* Выбор позиций сметы по умолчанию для заказа; избранные (★) включены всегда и заблокированы. */
+/* Выбор позиций сметы по умолчанию для заказа; избранные (★) включены всегда и заблокированы; список по имени. */
 export function PositionsPicker({ open, onClose, onAdd, existing, picked, onPick }: {
   open: boolean; onClose: () => void; onAdd?: (rows: EstimateRow[]) => void; existing: string[];
   picked?: string[]; onPick?: (keys: string[]) => void;
@@ -587,7 +617,9 @@ export function PositionsPicker({ open, onClose, onAdd, existing, picked, onPick
     }));
     const all = [...mats, ...works, ...customs];
     const s = q.trim().toLowerCase();
-    return all.filter((r) => (sec === 'all' || r.section === sec) && (!s || r.name.toLowerCase().includes(s) || r.group.toLowerCase().includes(s)));
+    return all
+      .filter((r) => (sec === 'all' || r.section === sec) && (!s || r.name.toLowerCase().includes(s) || r.group.toLowerCase().includes(s)))
+      .sort((a, b) => a.name.localeCompare(b.name, 'ru'));
   }, [cfg, q, sec]);
 
   const groups = [...new Set(rows.map((r) => r.group))];
