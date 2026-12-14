@@ -12,7 +12,8 @@ export interface SlimLine { key: string; baseName: string; name: string; unit: s
 const chkLabel: React.CSSProperties = { display: 'flex', flexDirection: 'row', alignItems: 'center', gap: 8, justifyContent: 'flex-start', textAlign: 'left', cursor: 'pointer', fontSize: 12.5, color: '#2b2620', margin: '4px 0', lineHeight: 1.3, fontWeight: 500 };
 const chkBox: React.CSSProperties = { width: 15, height: 15, flex: '0 0 15px', margin: 0, accentColor: '#c2622c', cursor: 'pointer', display: 'inline-block' };
 
-/* Стили применяются и к диалогу (.de), и к полноэкранной смете по умолчанию (.de-page). */
+/* Стили применяются и к диалогу (.de), и к полноэкранной смете по умолчанию (.de-page).
+   Шапки таблиц оформлены в языке скруглённых заголовков групп (de-gh). */
 export const EST_CSS = `
 .de-scrim{position:fixed;inset:0;z-index:155;display:grid;place-items:center;padding:18px;background:rgba(22,18,14,.62);backdrop-filter:blur(4px)}
 .de{--paper:#f6f3ec;--surf:#fffdf8;--surf2:#f1e9db;--ink:#2b2620;--ink2:#6f6455;--line:#e3dacb;--cu:#c2622c;--cu2:#e08a3c;--am:#f5b83d;--te:#0c6e5f;--bl:#1f6fb2;--bad:#c0392b;
@@ -47,9 +48,15 @@ export const EST_CSS = `
 :is(.de,.de-page) .pill{display:inline-flex;align-items:center;gap:6px;padding:4px 10px;border-radius:20px;font-size:11.5px;border:1px solid var(--line);background:#fff;color:var(--ink2)}
 :is(.de,.de-page) .pill.ok{color:#1c7a4a;border-color:#bfe6cf;background:#f0fbf4}
 :is(.de,.de-page) .pill.bad{color:var(--bad);border-color:#e9c6c1;background:#fdeeec}
-:is(.de,.de-page) table{width:100%;border-collapse:collapse;font-size:12.5px;table-layout:fixed}
-:is(.de,.de-page) th,:is(.de,.de-page) td{border:1px solid var(--line);padding:6px 8px;text-align:left;vertical-align:middle;overflow:hidden;text-overflow:ellipsis}
-:is(.de,.de-page) th{background:var(--surf2);font-size:10.5px;text-transform:uppercase;letter-spacing:.5px;color:var(--ink2)}
+/* separate+spacing0 обязателен: при border-collapse:collapse скругления не рисуются. */
+:is(.de,.de-page) table{width:100%;border-collapse:separate;border-spacing:0;font-size:12.5px;table-layout:fixed}
+:is(.de,.de-page) td{padding:6px 8px;text-align:left;vertical-align:middle;border-bottom:1px solid var(--line);overflow:hidden;text-overflow:ellipsis;background:transparent}
+:is(.de,.de-page) td + td{border-left:1px solid var(--line)}
+/* Шапка — как заголовки групп: градиент, скругления крайних ячеек, без боковых рамок, не выделяется мышью. */
+:is(.de,.de-page) th{padding:7px 9px;text-align:left;vertical-align:middle;background:linear-gradient(100deg,#f3ecdf,#fdfaf3);border:none;border-bottom:1px solid var(--line);font-size:10px;font-weight:700;text-transform:uppercase;letter-spacing:.8px;color:var(--ink2);user-select:none;-webkit-user-select:none;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+:is(.de,.de-page) thead tr th:first-child{border-top-left-radius:10px;border-bottom-left-radius:10px}
+:is(.de,.de-page) thead tr th:last-child{border-top-right-radius:10px;border-bottom-right-radius:10px}
+:is(.de,.de-page) .de-gh + table{margin-top:6px}
 :is(.de,.de-page) td.num{text-align:right;font-variant-numeric:tabular-nums}
 :is(.de,.de-page) td input[type=text]{min-width:0}
 :is(.de,.de-page) .scroll{max-height:320px;overflow:auto}
