@@ -297,7 +297,7 @@ export function buildEstimateHtml(input: DocInput): string {
   const body = o.groupSections
     ? tableHtml('Расходные материалы и оборудование', mats, o, 'mat', 'Материалы')
       + tableHtml('Электромонтажные работы', works, o, 'work', 'Работы')
-      + (others.length ? tableHtml('Общие строки и прочие расходы (транспортные, накладные, комплекты)', others, o, 'other', 'Прочее') : '')
+      + (others.length ? tableHtml('Прочее', others, o, 'other', 'Прочее') : '')
     : tableHtml('Состав сметы', lines, o, 'mat', 'Смета');
 
   const totalRows = [
