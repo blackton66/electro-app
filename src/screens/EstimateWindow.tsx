@@ -12,6 +12,15 @@ import { EST_CSS } from '../ui/ExcelImport';
 import EstimatePreview from '../ui/EstimatePreview';
 import { RecipientsDialog } from '../ui/TelegramDialogs';
 
+type SortMode = 'default' | 'name' | 'sum' | 'price' | 'qty';
+const EW_SORT_KEY = 'electrocalc.ew.sort';
+const loadEwSort = (): SortMode => {
+  try {
+    const v = localStorage.getItem(EW_SORT_KEY);
+    return v === 'name' || v === 'sum' || v === 'price' || v === 'qty' ? v : 'default';
+  } catch { return 'default'; }
+};
+
 const srcLabel = (s: Src | 'calc') => (s === 'local' ? 'заказ' : s === 'global' ? 'по умолчанию' : s === 'calc' ? 'расчёт' : 'встроен.');
 const chip = (s: Src | 'calc'): React.CSSProperties => ({
   fontSize: 10, fontWeight: 700, padding: '1px 6px', borderRadius: 9, marginLeft: 6,
@@ -32,6 +41,9 @@ const EW_CSS = `
 .ew-top::after{content:"";position:absolute;left:0;right:0;bottom:-2px;height:2px;background:linear-gradient(90deg,#c2622c,#e08a3c,#f5b83d,#0c6e5f,#1f6fb2)}
 .ew-top .t{font-weight:700}
 .ew-top .s{font-size:11.5px;color:#6f6455}
+.ew-sort{display:flex;align-items:center;gap:6px;font-size:11.5px;color:#6f6455;font-weight:600}
+.ew-sort select{padding:6px 8px;border:1px solid #e3dacb;border-radius:8px;background:#fff;color:#2b2620;font:inherit;font-size:12.5px;cursor:pointer}
+.ew-sort select:focus{outline:none;border-color:#1f6fb2;box-shadow:0 0 0 3px rgba(31,111,178,.16)}
 .ew-body{flex:1;overflow:auto;padding:14px}
 .ew-body::-webkit-scrollbar{width:11px;height:11px}
 .ew-body::-webkit-scrollbar-track{background:#ece3d3;border-radius:9px}
@@ -73,10 +85,10 @@ export default function EstimateWindow({ onBack }: { onBack: () => void }) {
   const [previewOpen, setPreviewOpen] = useState(false);
   const [tpl, setTpl] = useState(ESTIMATE_TEMPLATES[0].id);
   const [manualChat, setManualChat] = useState('');
+  const [sortMode, setSortMode] = useState<SortMode>(loadEwSort);
   const saveTimer = useRef<number | undefined>(undefined);
 
-  /* Автосохранение правок сметы заказа (включая длину ввода): дебаунс 900 мс,
-     при закрытии окна несохранённый остаток сбрасывается сразу. */
+  /* Автосохранение правок сметы заказа: дебаунс 900 мс + сброс при закрытии окна. */
   const scheduleSave = () => {
     if (saveTimer.current) window.clearTimeout(saveTimer.current);
     saveTimer.current = window.setTimeout(() => { saveTimer.current = undefined; void saveCurrent(); }, 900);
@@ -84,6 +96,7 @@ export default function EstimateWindow({ onBack }: { onBack: () => void }) {
   useEffect(() => () => {
     if (saveTimer.current) { window.clearTimeout(saveTimer.current); saveTimer.current = undefined; void useAppStore.getState().saveCurrent(); }
   }, []);
+  useEffect(() => { try { localStorage.setItem(EW_SORT_KEY, sortMode); } catch { /* quota */ } }, [sortMode]);
 
   const calcs = useMemo(() => (data ? calcAll(data) : []), [data]);
   const local: Estimate = data?.estimate ?? {};
@@ -91,12 +104,24 @@ export default function EstimateWindow({ onBack }: { onBack: () => void }) {
   const comp = useMemo(() => (data ? composeEstimate(data, calcs, eff) : { lines: [], totals: { mat: 0, work: 0, other: 0, markup: 0, laborAdj: 0, vat: 0, total: 0 } }), [data, calcs, eff]);
   const lines = comp.lines;
   const totals = comp.totals;
+
+  /* Сортировка строк: применяется ко всем карточкам, CSV, документу и предпросмотру. */
+  const sortedLines = useMemo(() => {
+    const c = [...lines];
+    if (sortMode === 'name') c.sort((a, b) => a.name.localeCompare(b.name, 'ru'));
+    else if (sortMode === 'sum') c.sort((a, b) => b.sum - a.sum || a.name.localeCompare(b.name, 'ru'));
+    else if (sortMode === 'price') c.sort((a, b) => b.price - a.price || a.name.localeCompare(b.name, 'ru'));
+    else if (sortMode === 'qty') c.sort((a, b) => b.qty - a.qty || a.name.localeCompare(b.name, 'ru'));
+    return c;
+  }, [lines, sortMode]);
+  const sortLabel = sortMode === 'default' ? 'по расчёту' : sortMode === 'name' ? 'по имени' : sortMode === 'sum' ? 'по стоимости' : sortMode === 'price' ? 'по цене за единицу' : 'по количеству';
+
   const manualMode = local.manual !== false;
   const picked = local.picked ?? [];
   const project = current?.name ?? 'Проект';
   const address = current?.address ?? '';
-  /* В документ и сообщение передаём факт (qty) и план (calcQty) раздельно. */
-  const tgLines: (EstimateLine & { calcQty?: number })[] = lines.map((l) => ({ section: secLabel(l.section), name: l.name, unit: l.unit, qty: l.qty, price: l.price, sum: l.sum, calcQty: l.calcQty }));
+  /* В документ и сообщение передаём факт (qty) и план (calcQty) раздельно; порядок = сортировка окна. */
+  const tgLines: (EstimateLine & { calcQty?: number })[] = sortedLines.map((l) => ({ section: secLabel(l.section), name: l.name, unit: l.unit, qty: l.qty, price: l.price, sum: l.sum, calcQty: l.calcQty }));
 
   if (!data) return null;
 
@@ -148,11 +173,11 @@ export default function EstimateWindow({ onBack }: { onBack: () => void }) {
     (local.picked?.length ?? 0) + (local.inputM ? 1 : 0) +
     ['markupPercent', 'laborK', 'vatPercent', 'roundQty', 'manual'].filter((k) => (local as Record<string, unknown>)[k] !== undefined).length;
   const hiddenLocal = (local.hidden ?? []).filter((k) => !(cfg.hidden ?? []).includes(k));
-  const autoRowCount = lines.filter((l) => !l.custom && !isInputLine(l.key)).length;
+  const autoRowCount = sortedLines.filter((l) => !l.custom && !isInputLine(l.key)).length;
 
   const exportEstimate = () => saveFile('estimate.csv', csv([
     ['Раздел', 'Наименование', 'Ед.', 'Расчёт (план)', 'Факт', 'Цена', 'Сумма', 'Источник цены'],
-    ...lines.map((l) => [secLabel(l.section), l.name, l.unit, l.calcQty, l.qty, l.price, Math.round(l.sum), srcLabel(l.priceSrc)]),
+    ...sortedLines.map((l) => [secLabel(l.section), l.name, l.unit, l.calcQty, l.qty, l.price, Math.round(l.sum), srcLabel(l.priceSrc)]),
     ['ИТОГО', 'Материалы', '', '', '', '', Math.round(totals.mat), ''],
     ['ИТОГО', 'Наценка', '', '', '', '', Math.round(totals.markup), ''],
     ['ИТОГО', 'Работы', '', '', '', '', Math.round(totals.work), ''],
@@ -180,7 +205,7 @@ export default function EstimateWindow({ onBack }: { onBack: () => void }) {
 
   const renderAutoRows = (section: 'mat' | 'work') => (
     <>
-      {lines.filter((l) => l.section === section && !l.custom).map((l) => {
+      {sortedLines.filter((l) => l.section === section && !l.custom).map((l) => {
         const rawKey = l.key.slice(2);
         const priceField = section === 'mat' ? 'prices' : 'workPrices';
         const buyField = section === 'mat' ? 'buy' : 'workBuy';
@@ -219,7 +244,7 @@ export default function EstimateWindow({ onBack }: { onBack: () => void }) {
     </>
   );
 
-  const otherLines = lines.filter((l) => l.section === 'other');
+  const otherLines = sortedLines.filter((l) => l.section === 'other');
 
   return (
     <div className="ew-page">
@@ -228,6 +253,15 @@ export default function EstimateWindow({ onBack }: { onBack: () => void }) {
         <button className="btn" onClick={onBack}>← К расчётам</button>
         <div><div className="t">Смета заказа — {project}</div><div className="s">{manualMode ? 'Состав собирается вручную: строки тянут количество и цену из расчёта проекта' : 'Авто по плану: все строки расчёта, кроме скрытых'} · правки сохраняются автоматически</div></div>
         <span style={{ flex: 1 }} />
+        <label className="ew-sort">Сортировка
+          <select value={sortMode} onChange={(e) => setSortMode(e.target.value as SortMode)} title="Порядок строк во всех карточках, в CSV и в документе заказчику">
+            <option value="default">По расчёту</option>
+            <option value="name">По имени</option>
+            <option value="sum">По стоимости</option>
+            <option value="price">По цене за единицу</option>
+            <option value="qty">По количеству</option>
+          </select>
+        </label>
         <button className="btn" onClick={() => setPickOpen(true)}>Выбрать позиции</button>
         <button className="btn" onClick={() => setEst({ manual: !manualMode })}>{manualMode ? 'Авто по плану' : 'Формировать вручную'}</button>
         <button className="btn" onClick={() => setSyncOpen(true)}>Цены с сайта</button>
@@ -243,7 +277,7 @@ export default function EstimateWindow({ onBack }: { onBack: () => void }) {
           <div style={statBox}><b style={statNum}>{money(totals.work)}</b><span className="muted small">₽ работы</span></div>
           <div style={statBox}><b style={statNum}>{money(totals.other)}</b><span className="muted small">₽ прочее/общие</span></div>
           <div style={statBox}><b style={statNum}>{money(totals.total)}</b><span className="muted small">₽ итого</span></div>
-          <div style={statBox}><b style={{ ...statNum, fontSize: 15 }}>{lines.length}</b><span className="muted small">строк в смете</span></div>
+          <div style={statBox}><b style={{ ...statNum, fontSize: 15 }}>{sortedLines.length}</b><span className="muted small">строк в смете · сортировка {sortLabel}</span></div>
           <div style={statBox}><b style={{ ...statNum, fontSize: 15 }}>{localOverrideCount}</b><span className="muted small">правок в заказе</span></div>
         </div>
 
@@ -267,8 +301,8 @@ export default function EstimateWindow({ onBack }: { onBack: () => void }) {
             <h4>Смета пуста<span className="n">добавьте строки</span></h4>
             <div className="muted" style={{ marginBottom: 8 }}>
               Нажмите «Выбрать позиции» и отметьте нужные материалы и работы — они появятся здесь с количеством и ценой из расчёта проекта и сметы по умолчанию.
-              Объём прокладки равен суммарному кабелю сечения (как в «Кабель по сечениям» расчётов), штробление и заделка — отдельные строки.
-              Общие строки (транспортные, накладные) добавляются в свой раздел.
+              Материалы, которых нет в расчёте проекта, добавляются строкой с фактом для ручного ввода.
+              Объём прокладки = суммарный кабель сечения; общие строки (транспортные, накладные) идут отдельным разделом.
             </div>
             <button className="btn pri" onClick={() => setPickOpen(true)}>Выбрать позиции</button>
           </div>
@@ -386,7 +420,7 @@ export default function EstimateWindow({ onBack }: { onBack: () => void }) {
         <div className="ew-card no-print">
           <h4>Документ и отправка заказчику<span className="n">{tg.recipients.length} получателей</span></h4>
           <div className="muted" style={{ marginBottom: 9 }}>
-            В документ и сообщение попадают факты: количество из колонки «Факт» и цены с учётом переопределений заказа и переименований сметы по умолчанию.
+            В документ и сообщение попадают факты и текущий порядок сортировки окна («{sortLabel}»).
             Оформление документа (шапка, логотип, акцент, разделы, условия, скидка, подпись) настраивается в окне предпросмотра и запоминается.
           </div>
           <div className="row" style={{ marginBottom: 10 }}>
@@ -420,8 +454,8 @@ export default function EstimateWindow({ onBack }: { onBack: () => void }) {
         </div>
       </div>
 
-      <PositionsPicker open={pickOpen} onClose={() => setPickOpen(false)} picked={picked} onPick={setPicked} existing={lines.map((l) => l.name)} />
-      <PriceSync open={syncOpen} onClose={() => setSyncOpen(false)} lines={lines}
+      <PositionsPicker open={pickOpen} onClose={() => setPickOpen(false)} picked={picked} onPick={setPicked} existing={sortedLines.map((l) => l.name)} />
+      <PriceSync open={syncOpen} onClose={() => setSyncOpen(false)} lines={sortedLines}
         onLocal={(prices, customs) => setEst({ prices: { ...(local.prices ?? {}), ...prices }, custom: [...(local.custom ?? []), ...customs] })} />
       <RecipientsDialog open={tgOpen} onClose={() => setTgOpen(false)} token={tg.cfg.token} chatId={tg.cfg.chatId}
         recipients={tg.recipients} found={tg.found} busy={tg.busy}
