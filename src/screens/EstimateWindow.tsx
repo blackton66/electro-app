@@ -58,9 +58,8 @@ const saveFile = (name: string, text: string, mime: string) => {
   setTimeout(() => URL.revokeObjectURL(a.href), 1500);
 };
 const csv = (rows: (string | number)[][]) => rows.map((r) => r.map((v) => `"${String(v).replace(/"/g, '""')}"`).join(';')).join('\r\n');
+const secLabel = (s: 'mat' | 'work' | 'other') => (s === 'mat' ? 'Материал' : s === 'work' ? 'Работа' : 'Прочее');
 
-/* Смета заказа: отдельное окно. По умолчанию пуста и собирается добавлением строк расчёта проекта.
-   Документ для заказчика формируется в окне «Смета для заказчика» с предпросмотром и настройками. */
 export default function EstimateWindow({ onBack }: { onBack: () => void }) {
   const updateCurrent = useAppStore((s) => s.updateCurrent);
   const current = useAppStore((s) => s.current);
@@ -77,14 +76,14 @@ export default function EstimateWindow({ onBack }: { onBack: () => void }) {
   const calcs = useMemo(() => (data ? calcAll(data) : []), [data]);
   const local: Estimate = data?.estimate ?? {};
   const eff = useMemo(() => resolveEstimate(local, cfg), [local, cfg]);
-  const comp = useMemo(() => (data ? composeEstimate(data, calcs, eff) : { lines: [], totals: { mat: 0, work: 0, markup: 0, laborAdj: 0, vat: 0, total: 0 } }), [data, calcs, eff]);
+  const comp = useMemo(() => (data ? composeEstimate(data, calcs, eff) : { lines: [], totals: { mat: 0, work: 0, other: 0, markup: 0, laborAdj: 0, vat: 0, total: 0 } }), [data, calcs, eff]);
   const lines = comp.lines;
   const totals = comp.totals;
   const manualMode = local.manual !== false;
   const picked = local.picked ?? [];
   const project = current?.name ?? 'Проект';
   const address = current?.address ?? '';
-  const tgLines: EstimateLine[] = lines.map((l) => ({ section: l.section === 'mat' ? 'Материал' : 'Работа', name: l.name, unit: l.unit, qty: l.qty, price: l.price, sum: l.sum }));
+  const tgLines: EstimateLine[] = lines.map((l) => ({ section: secLabel(l.section), name: l.name, unit: l.unit, qty: l.qty, price: l.price, sum: l.sum }));
 
   if (!data) return null;
 
@@ -111,8 +110,8 @@ export default function EstimateWindow({ onBack }: { onBack: () => void }) {
   const unhideLocal = (key: string) => setEst({ hidden: (local.hidden ?? []).filter((k) => k !== key) });
   const removePicked = (key: string) => setEst({ picked: picked.filter((k) => k !== key) });
   const setPicked = (keys: string[]) => setEst({ picked: keys });
-  const addCustom = (section: 'mat' | 'work') =>
-    setEst({ custom: [...(local.custom ?? []), { id: newId(), section, name: section === 'mat' ? 'Расходные материалы (заказ)' : 'Дополнительные работы (заказ)', unit: 'компл', qty: 1, price: 0 }] });
+  const addCommon = () =>
+    setEst({ custom: [...(local.custom ?? []), { id: newId(), section: 'work', name: 'Общая строка (заказ)', unit: 'компл', qty: 1, price: 0 }] });
   const patchCustom = (id: string, p: Partial<EstimateRow>) => setEst({ custom: (local.custom ?? []).map((r) => (r.id === id ? { ...r, ...p } : r)) });
   const delCustom = (id: string) => setEst({ custom: (local.custom ?? []).filter((r) => r.id !== id) });
   const applyTemplate = () => {
@@ -134,10 +133,11 @@ export default function EstimateWindow({ onBack }: { onBack: () => void }) {
 
   const exportEstimate = () => saveFile('estimate.csv', csv([
     ['Раздел', 'Наименование', 'Ед.', 'Расчёт', 'К оплате', 'Цена', 'Сумма', 'Источник цены'],
-    ...lines.map((l) => [l.section === 'mat' ? 'Материал' : 'Работа', l.name, l.unit, l.calcQty, l.qty, l.price, Math.round(l.sum), srcLabel(l.priceSrc)]),
+    ...lines.map((l) => [secLabel(l.section), l.name, l.unit, l.calcQty, l.qty, l.price, Math.round(l.sum), srcLabel(l.priceSrc)]),
     ['ИТОГО', 'Материалы', '', '', '', '', Math.round(totals.mat), ''],
     ['ИТОГО', 'Наценка', '', '', '', '', Math.round(totals.markup), ''],
     ['ИТОГО', 'Работы', '', '', '', '', Math.round(totals.work), ''],
+    ['ИТОГО', 'Прочее/общие строки', '', '', '', '', Math.round(totals.other), ''],
     ['ИТОГО', 'НДС', '', '', '', '', Math.round(totals.vat), ''],
     ['ИТОГО', 'Всего', '', '', '', '', Math.round(totals.total), ''],
   ]), 'text/csv;charset=utf-8');
@@ -159,7 +159,7 @@ export default function EstimateWindow({ onBack }: { onBack: () => void }) {
     setTimeout(() => tg.setBusy(''), 2000);
   };
 
-  const renderRows = (section: 'mat' | 'work') => (
+  const renderAutoRows = (section: 'mat' | 'work') => (
     <>
       {lines.filter((l) => l.section === section && !l.custom).map((l) => {
         const rawKey = l.key.slice(2);
@@ -197,27 +197,10 @@ export default function EstimateWindow({ onBack }: { onBack: () => void }) {
           </tr>
         );
       })}
-      {lines.filter((l) => l.section === section && l.custom).map((l) => (
-        <tr key={l.key} style={{ background: l.globalRow ? '#fdf9f2' : '#f3f8fd' }}>
-          <td>
-            {l.globalRow
-              ? <>{l.name}<span style={chip('global')}>общая строка</span></>
-              : <input style={nameInp} value={l.name} onChange={(e) => patchCustom(l.rowId!, { name: e.target.value })} />}
-          </td>
-          <td>{l.globalRow ? l.unit : <input style={{ width: 70 }} value={l.unit} onChange={(e) => patchCustom(l.rowId!, { unit: e.target.value })} />}</td>
-          <td className="muted small">{l.globalRow ? 'общая' : 'заказ'}</td>
-          <td>{l.globalRow ? l.qty : <input style={inp} type="number" step="any" value={l.qty} onChange={(e) => patchCustom(l.rowId!, { qty: Number(e.target.value) || 0 })} />}</td>
-          <td>{l.globalRow ? money(l.price) : <input style={inp} type="number" step="any" value={l.price} onChange={(e) => patchCustom(l.rowId!, { price: Number(e.target.value) || 0 })} />}</td>
-          <td style={{ fontWeight: 700 }}>{money(l.sum)}</td>
-          <td className="no-print">
-            {l.globalRow
-              ? <button className="btn mini" onClick={() => hideLocal(l.key)}>скрыть</button>
-              : <button className="btn mini danger" onClick={() => delCustom(l.rowId!)}>удал.</button>}
-          </td>
-        </tr>
-      ))}
     </>
   );
+
+  const otherLines = lines.filter((l) => l.section === 'other');
 
   return (
     <div className="ew-page">
@@ -239,6 +222,7 @@ export default function EstimateWindow({ onBack }: { onBack: () => void }) {
         <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', marginBottom: 14 }}>
           <div style={statBox}><b style={statNum}>{money(totals.mat)}</b><span className="muted small">₽ материалы</span></div>
           <div style={statBox}><b style={statNum}>{money(totals.work)}</b><span className="muted small">₽ работы</span></div>
+          <div style={statBox}><b style={statNum}>{money(totals.other)}</b><span className="muted small">₽ прочее/общие</span></div>
           <div style={statBox}><b style={statNum}>{money(totals.total)}</b><span className="muted small">₽ итого</span></div>
           <div style={statBox}><b style={{ ...statNum, fontSize: 15 }}>{lines.length}</b><span className="muted small">строк в смете</span></div>
           <div style={statBox}><b style={{ ...statNum, fontSize: 15 }}>{localOverrideCount}</b><span className="muted small">правок в заказе</span></div>
@@ -262,7 +246,7 @@ export default function EstimateWindow({ onBack }: { onBack: () => void }) {
             <h4>Смета пуста<span className="n">добавьте строки</span></h4>
             <div className="muted" style={{ marginBottom: 8 }}>
               Нажмите «Выбрать позиции» и отметьте нужные материалы и работы — они появятся здесь с количеством и ценой из расчёта проекта и сметы по умолчанию.
-              Прокладка кабеля считается сразу «план + опуски», штробление и заделка — отдельными строками. Свои произвольные строки добавляются кнопками «+ строка заказа».
+              Прокладка кабеля считается сразу «план + опуски», штробление и заделка — отдельными строками. Общие строки (транспортные, накладные) добавляются в свой раздел.
             </div>
             <button className="btn pri" onClick={() => setPickOpen(true)}>Выбрать позиции</button>
           </div>
@@ -275,8 +259,7 @@ export default function EstimateWindow({ onBack }: { onBack: () => void }) {
             <select value={tpl} onChange={(e) => setTpl(e.target.value)} style={{ width: 260 }}>
               {ESTIMATE_TEMPLATES.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
             </select>
-            <button className="btn mini" onClick={() => addCustom('mat')}>+ материал</button>
-            <button className="btn mini" onClick={() => addCustom('work')}>+ работа</button>
+            <button className="btn mini" onClick={addCommon}>+ общая строка</button>
             <span style={{ flex: 1 }} />
             <button className="btn dgr" onClick={resetLocalAll} disabled={localOverrideCount === 0}>Сбросить состав и правки</button>
           </div>
@@ -294,7 +277,7 @@ export default function EstimateWindow({ onBack }: { onBack: () => void }) {
               <input type="number" step="1" value={local.roundQty ?? ''} placeholder={String(cfg.roundQty)} onChange={(e) => setEst({ roundQty: e.target.value === '' ? undefined : Number(e.target.value) })} />
             </label>
           </div>
-          <div className="muted" style={{ marginTop: 8 }}>Пример округления: 133 м при шаге {eff.roundQty || 0} → {roundUp(133, eff.roundQty)} м.</div>
+          <div className="muted" style={{ marginTop: 8 }}>Пример округления: 133 м при шаге {eff.roundQty || 0} → {roundUp(133, eff.roundQty)} м. НДС начисляется на материалы+наценку+работы+прочее.</div>
           {hiddenLocal.length > 0 && (
             <div style={{ marginTop: 10 }}>
               <div className="tool-caption">Скрытые строки заказа</div>
@@ -309,14 +292,13 @@ export default function EstimateWindow({ onBack }: { onBack: () => void }) {
           <h4>Смета: материалы<span className="n">{money(totals.mat)} ₽</span></h4>
           <div className="row no-print" style={{ marginBottom: 8 }}>
             <button className="btn mini" onClick={() => setPickOpen(true)}>Выбрать из сметы по умолчанию</button>
-            <button className="btn mini" onClick={() => addCustom('mat')}>+ строка заказа</button>
             <span className="muted">Количество и цена тянутся из проекта; правка создаёт переопределение заказа, ↺ / × возвращают проектные значения.</span>
           </div>
           <div style={{ overflowX: 'auto' }}>
             <table className="table">
               <thead><tr><th>Материал</th><th>Ед.</th><th>Расчёт</th><th>К оплате</th><th>Цена, ₽</th><th>Сумма, ₽</th><th className="no-print" /></tr></thead>
               <tbody>
-                {renderRows('mat')}
+                {renderAutoRows('mat')}
                 <tr><td colSpan={5}><b>Материалы</b></td><td><b>{money(totals.mat)}</b></td><td className="no-print" /></tr>
                 {totals.markup > 0 && <tr><td colSpan={5}>Наценка {eff.markupPercent}%</td><td>{money(totals.markup)}</td><td className="no-print" /></tr>}
               </tbody>
@@ -328,18 +310,52 @@ export default function EstimateWindow({ onBack }: { onBack: () => void }) {
           <h4>Смета: работы<span className="n">{money(totals.work)} ₽</span></h4>
           <div className="row no-print" style={{ marginBottom: 8 }}>
             <button className="btn mini" onClick={() => setPickOpen(true)}>Выбрать из сметы по умолчанию</button>
-            <button className="btn mini" onClick={() => addCustom('work')}>+ строка заказа</button>
             <span className="muted">Прокладка кабеля = план + опуски одной строкой по сечению; штробление и заделка — отдельные строки с проектным объёмом.</span>
           </div>
           <div style={{ overflowX: 'auto' }}>
             <table className="table">
               <thead><tr><th>Работа</th><th>Ед.</th><th>Объём</th><th>К оплате</th><th>Цена, ₽</th><th>Сумма, ₽</th><th className="no-print" /></tr></thead>
               <tbody>
-                {renderRows('work')}
+                {renderAutoRows('work')}
                 {totals.laborAdj !== 0 && <tr><td colSpan={5}>Коэффициент работ ×{eff.laborK.toFixed(2)}</td><td>{money(totals.laborAdj)}</td><td className="no-print" /></tr>}
                 <tr><td colSpan={5}><b>Работы</b></td><td><b>{money(totals.work)}</b></td><td className="no-print" /></tr>
-                {totals.vat > 0 && <tr><td colSpan={5}>НДС {eff.vatPercent}%</td><td>{money(totals.vat)}</td><td className="no-print" /></tr>}
-                <tr style={{ background: '#f4efe4' }}><td colSpan={5}><b>ВСЕГО ПО ЗАКАЗУ</b></td><td><b>{money(totals.total)} ₽</b></td><td className="no-print" /></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <div className="ew-card">
+          <h4>Общие строки и прочее<span className="n">{money(totals.other)} ₽</span></h4>
+          <div className="row no-print" style={{ marginBottom: 8 }}>
+            <button className="btn mini" onClick={addCommon}>+ общая строка</button>
+            <button className="btn mini" onClick={applyTemplate}>Добавить шаблон</button>
+            <span className="muted">Обособленный раздел: транспортные/накладные расходы, комплекты, демонтаж и т.п. Не смешивается с материалами и работами ни в смете, ни в документе заказчику.</span>
+          </div>
+          <div style={{ overflowX: 'auto' }}>
+            <table className="table">
+              <thead><tr><th>Наименование</th><th>Ед.</th><th>Кол-во</th><th>Цена, ₽</th><th>Сумма, ₽</th><th className="no-print" /></tr></thead>
+              <tbody>
+                {otherLines.map((l) => (
+                  <tr key={l.key} style={{ background: l.globalRow ? '#fdf9f2' : '#f3f8fd' }}>
+                    <td>
+                      {l.globalRow
+                        ? <>{l.name}<span style={chip('global')}>общая строка</span></>
+                        : <input style={nameInp} value={l.name} onChange={(e) => patchCustom(l.rowId!, { name: e.target.value })} />}
+                    </td>
+                    <td>{l.globalRow ? l.unit : <input style={{ width: 70 }} value={l.unit} onChange={(e) => patchCustom(l.rowId!, { unit: e.target.value })} />}</td>
+                    <td>{l.globalRow ? l.qty : <input style={inp} type="number" step="any" value={l.qty} onChange={(e) => patchCustom(l.rowId!, { qty: Number(e.target.value) || 0 })} />}</td>
+                    <td>{l.globalRow ? money(l.price) : <input style={inp} type="number" step="any" value={l.price} onChange={(e) => patchCustom(l.rowId!, { price: Number(e.target.value) || 0 })} />}</td>
+                    <td style={{ fontWeight: 700 }}>{money(l.sum)}</td>
+                    <td className="no-print">
+                      {l.globalRow
+                        ? <button className="btn mini" onClick={() => hideLocal(l.key)}>скрыть</button>
+                        : <button className="btn mini danger" onClick={() => delCustom(l.rowId!)}>удал.</button>}
+                    </td>
+                  </tr>
+                ))}
+                <tr><td colSpan={4}><b>Прочее и общие строки</b></td><td><b>{money(totals.other)}</b></td><td className="no-print" /></tr>
+                {totals.vat > 0 && <tr><td colSpan={4}>НДС {eff.vatPercent}%</td><td>{money(totals.vat)}</td><td className="no-print" /></tr>}
+                <tr style={{ background: '#f4efe4' }}><td colSpan={4}><b>ВСЕГО ПО ЗАКАЗУ</b></td><td><b>{money(totals.total)} ₽</b></td><td className="no-print" /></tr>
               </tbody>
             </table>
           </div>
@@ -349,7 +365,7 @@ export default function EstimateWindow({ onBack }: { onBack: () => void }) {
           <h4>Документ и отправка заказчику<span className="n">{tg.recipients.length} получателей</span></h4>
           <div className="muted" style={{ marginBottom: 9 }}>
             Оформление документа (шапка, логотип, акцент, разделы, условия, скидка, подпись) настраивается в окне предпросмотра и запоминается.
-            Оттуда же — печать в PDF, скачивание HTML и отправка в Telegram.
+            Общие строки попадают в документ отдельным разделом «Прочее».
           </div>
           <div className="row" style={{ marginBottom: 10 }}>
             <button className="btn pri" onClick={() => setPreviewOpen(true)}>Открыть предпросмотр документа</button>

@@ -4,7 +4,6 @@ import { buildMaterials } from './materials';
 import type { CircuitCalc } from './electric';
 
 export interface WorkRow { code: string; name: string; unit: string; qty: number; }
-/* Пользовательская позиция каталога работ (создаётся в «Смете по умолчанию»). */
 export interface ExtraWork { code: string; name: string; unit: string; price: number; }
 export interface Counters {
   holes: number; sock: number; weak: number; swm: number; lights: number; bras: number;
@@ -37,7 +36,6 @@ export function countAll(data: PlanData, calcs: CircuitCalc[]): Counters {
   };
 }
 
-/* Прокладка считается сразу «план + опуски» по сечению кабеля; штробление и заделка — две строки. */
 export const WORK_CATALOG: { code: string; name: string; unit: string; price: number }[] = [
   { code: 'W-CAB-WEAK', name: 'Прокладка слаботочного кабеля (план + опуски)', unit: 'м', price: 50 },
   { code: 'W-CAB-CEIL', name: 'Прокладка кабеля до 2,5 мм² (план + опуски)', unit: 'м', price: 60 },
@@ -56,7 +54,6 @@ export const WORK_CATALOG: { code: string; name: string; unit: string; price: nu
   { code: 'W-PANEL', name: 'Сборка и маркировка щита', unit: 'компл', price: 4500 },
   { code: 'W-LINE', name: 'Прозвонка и маркировка линий', unit: 'линия', price: 150 },
 ];
-/* Ручная строка ввода: подъездный щит → квартирный, кабель всегда 6 мм². */
 export const INPUT_WORK_CODE = 'W-INPUT';
 export const INPUT_WORK_NAME = 'Прокладка вводного кабеля 6 мм² (подъездный щит → квартирный)';
 export const INPUT_MAT_KEY = 'm:INPUT-CABLE';
@@ -67,7 +64,6 @@ export const DEFAULT_WORK_PRICES: Record<string, number> = {
   [INPUT_WORK_CODE]: 100,
 };
 
-/* Сечение из марки кабеля («ВВГнг(А)-LS 3×2.5» → 2.5) без регулярных выражений. */
 export const cableSec = (cable: string): number => {
   const tail = cable.split('×')[1] ?? cable.split('x')[1] ?? cable.split('х')[1] ?? '';
   return Number(tail.replace(',', '.')) || 0;
@@ -141,18 +137,17 @@ export interface Effective {
   renames: Record<string, string>;
   markupPercent: number; laborK: number; vatPercent: number; roundQty: number;
   extraWorks: ExtraWork[];
-  /* Позиции, помеченные избранными в смете по умолчанию: всегда попадают в смету заказа. */
   favorites: string[];
   priceSrc: Record<string, Src>; workPriceSrc: Record<string, Src>;
   buySrc: Record<string, Src>; workBuySrc: Record<string, Src>;
   coefSrc: { markup: Src; labor: Src; vat: Src; round: Src };
 }
 export interface EstLine {
-  key: string; section: 'mat' | 'work'; name: string; baseName: string; unit: string;
+  key: string; section: 'mat' | 'work' | 'other'; name: string; baseName: string; unit: string;
   calcQty: number; qty: number; price: number; sum: number;
   priceSrc: Src; qtySrc: Src | 'calc'; custom: boolean; globalRow: boolean; rowId?: string; renamed: boolean;
 }
-export interface EstTotals { mat: number; work: number; markup: number; laborAdj: number; vat: number; total: number; }
+export interface EstTotals { mat: number; work: number; other: number; markup: number; laborAdj: number; vat: number; total: number; }
 
 export const isInputLine = (key: string) => key === 'w:' + INPUT_WORK_CODE || key === INPUT_MAT_KEY;
 
@@ -199,11 +194,12 @@ export function buildEstimate(data: PlanData, calcs: CircuitCalc[], eff: Effecti
       priceSrc: eff.priceSrc[INPUT_MAT_BASE] ?? 'default', qtySrc: mOv === undefined ? 'calc' : (eff.buySrc['INPUT-CABLE'] ?? 'global'), custom: false, globalRow: false, renamed: !!eff.renames[INPUT_MAT_KEY],
     });
   }
+  /* Общие строки (транспортные, накладные, комплекты и т.п.) — обособленный раздел 'other'. */
   const pushCustom = (r: EstimateRow, globalRow: boolean) => {
     const key = 'c:' + r.id;
     if (eff.hidden.includes(key)) return;
     lines.push({
-      key, section: r.section, name: disp(key, r.name), baseName: r.name, unit: r.unit, calcQty: r.qty, qty: r.qty, price: r.price,
+      key, section: 'other', name: disp(key, r.name), baseName: r.name, unit: r.unit, calcQty: r.qty, qty: r.qty, price: r.price,
       sum: r.qty * r.price, priceSrc: globalRow ? 'global' : 'local', qtySrc: globalRow ? 'global' : 'local',
       custom: true, globalRow, rowId: r.id, renamed: !!eff.renames[key],
     });
@@ -213,15 +209,14 @@ export function buildEstimate(data: PlanData, calcs: CircuitCalc[], eff: Effecti
 
   const mat = lines.filter((l) => l.section === 'mat').reduce((s, l) => s + l.sum, 0);
   const workBase = lines.filter((l) => l.section === 'work').reduce((s, l) => s + l.sum, 0);
+  const other = lines.filter((l) => l.section === 'other').reduce((s, l) => s + l.sum, 0);
   const markup = mat * (eff.markupPercent / 100);
   const laborAdj = workBase * (eff.laborK - 1);
   const work = workBase + laborAdj;
-  const vat = (mat + markup + work) * (eff.vatPercent / 100);
-  return { lines, totals: { mat, work, markup, laborAdj, vat, total: mat + markup + work + vat } };
+  const vat = (mat + markup + work + other) * (eff.vatPercent / 100);
+  return { lines, totals: { mat, work, other, markup, laborAdj, vat, total: mat + markup + work + other + vat } };
 }
 
-/* Состав сметы заказа: ручной режим (по умолчанию) — избранные + отмеченные строки расчёта + свои строки;
-   авторежим — все строки расчёта кроме скрытых. Строки ввода присутствуют всегда, пока задана длина. */
 export function composeEstimate(data: PlanData, calcs: CircuitCalc[], eff: Effective): { lines: EstLine[]; totals: EstTotals } {
   const full = buildEstimate(data, calcs, eff);
   const manual = data.estimate?.manual !== false;
@@ -230,9 +225,10 @@ export function composeEstimate(data: PlanData, calcs: CircuitCalc[], eff: Effec
   const lines = full.lines.filter((l) => (l.custom || isInputLine(l.key) ? true : manual ? (picked.has(l.key) || fav.has(l.key)) : true));
   const mat = lines.filter((l) => l.section === 'mat').reduce((s, l) => s + l.sum, 0);
   const workBase = lines.filter((l) => l.section === 'work').reduce((s, l) => s + l.sum, 0);
+  const other = lines.filter((l) => l.section === 'other').reduce((s, l) => s + l.sum, 0);
   const markup = mat * (eff.markupPercent / 100);
   const laborAdj = workBase * (eff.laborK - 1);
   const work = workBase + laborAdj;
-  const vat = (mat + markup + work) * (eff.vatPercent / 100);
-  return { lines, totals: { mat, work, markup, laborAdj, vat, total: mat + markup + work + vat } };
+  const vat = (mat + markup + work + other) * (eff.vatPercent / 100);
+  return { lines, totals: { mat, work, other, markup, laborAdj, vat, total: mat + markup + work + other + vat } };
 }

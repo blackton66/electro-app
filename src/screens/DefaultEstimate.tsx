@@ -123,28 +123,42 @@ export default function DefaultEstimate({ onBack }: { onBack: () => void }) {
   }, [cfg]);
 
   const groupOf = (p: Pos) => cfg.groups[p.key] ?? classifyItem(p.base, p.section);
-  const tabPos = positions.filter((p) => p.section === (tab === 'custom' ? 'custom' : tab === 'preview' ? 'mat' : tab));
-  const visible = tabPos.filter((p) =>
+  const matches = (p: Pos) =>
     (showHidden || !p.hidden) &&
     (!favOnly || favSet.has(p.key)) &&
-    (!q.trim() || p.name.toLowerCase().includes(q.trim().toLowerCase()) || groupOf(p).toLowerCase().includes(q.trim().toLowerCase())));
+    (!q.trim() || p.name.toLowerCase().includes(q.trim().toLowerCase()) || groupOf(p).toLowerCase().includes(q.trim().toLowerCase()));
+  const visibleAny = useMemo(() => positions.filter(matches), [positions, showHidden, favOnly, q, cfg.groups]); // eslint-disable-line react-hooks/exhaustive-deps
+  const tabPos = positions.filter((p) => p.section === (tab === 'custom' ? 'custom' : tab === 'preview' ? 'mat' : tab));
+  const visible = tabPos.filter(matches);
 
-  /* Активные пути групп: сама группа + все её предки. Группа живёт, пока в ней
-     есть видимые строки ИЛИ пока жива хотя бы одна её подгруппа (любой вложенности). */
+  /* Группа видна во вкладке, если: в ней есть видимые строки этой вкладки; ИЛИ она верхнего
+     уровня и пустая (мишень); ИЛИ её предок жив в этой вкладке; ИЛИ вся её ветка пуста везде
+     (новая созданная ветка видна везде как мишень). Пустые подгруппы чужих разделов не лезут. */
   const groups = useMemo(() => {
-    const active = new Set<string>();
-    const addPath = (p: string) => {
+    const directHere = new Set(visible.map(groupOf));
+    const ancestors = (p: string) => {
+      const out: string[] = [];
       const parts = p.split(' / ');
-      for (let i = 1; i <= parts.length; i++) active.add(parts.slice(0, i).join(' / '));
+      for (let i = 1; i < parts.length; i++) out.push(parts.slice(0, i).join(' / '));
+      return out;
     };
-    visible.forEach((p) => addPath(groupOf(p)));
-    cfg.groupOrder.forEach(addPath);
-    const present = [...active];
+    const included = new Set<string>();
+    const addWithAncestors = (p: string) => { included.add(p); ancestors(p).forEach((a) => included.add(a)); };
+    directHere.forEach(addWithAncestors);
+    const aliveAnywhere = (p: string) => [p, ...ancestors(p)].some((a) => visibleAny.some((x) => groupOf(x) === a));
+    const aliveHere = (p: string) => [p, ...ancestors(p)].some((a) => directHere.has(a));
+    cfg.groupOrder.forEach((p) => {
+      if (included.has(p)) return;
+      if (!p.includes(' / ')) { addWithAncestors(p); return; }
+      if (!aliveAnywhere(p)) { addWithAncestors(p); return; }
+      if (aliveHere(p)) addWithAncestors(p);
+    });
+    const present = [...included];
     const ordered = DEFAULT_GROUPS.filter((g) => present.includes(g));
     const rest = present.filter((g) => !DEFAULT_GROUPS.includes(g)).sort((a, b) => a.localeCompare(b, 'ru'));
     return [...ordered, ...rest];
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [visible, cfg.groupOrder, cfg.groups]);
+  }, [visible, visibleAny, cfg.groupOrder, cfg.groups]);
 
   const move = (key: string, group: string) => { setGroup(key, group); setMsg(`Позиция перенесена в «${group}»`); };
   const reorder = (key: string, targetKey: string) => {
@@ -254,7 +268,7 @@ export default function DefaultEstimate({ onBack }: { onBack: () => void }) {
                 }} />
                 {p.name !== p.base && <div className="nm-base">база: {p.base}</div>}
                 {fav && <span className="pill ok de-fav" style={{ marginLeft: 0, marginTop: 3, padding: '1px 7px' }}>★ в каждом заказе</span>}
-                {p.section === 'custom' && <div className="nm-base">общая строка · кол-во {p.qty}</div>}
+                {p.section === 'custom' && <div className="nm-base">общая строка · кол-во {p.qty} · в смете заказа отдельным разделом</div>}
               </td>
               <td>{p.section === 'custom' && p.rowId
                 ? <input className="nm-in" type="text" value={p.unit} onChange={(e) => patchCustom(p.rowId!, { unit: e.target.value })} />
@@ -290,7 +304,6 @@ export default function DefaultEstimate({ onBack }: { onBack: () => void }) {
     </table>
   );
 
-  /* Вложенные группы: рекурсия только по прямым детям, дубли веток исключены. */
   const renderGroup = (path: string, depth: number): ReactNode => {
     const rows = visible.filter((p) => groupOf(p) === path);
     const children = groups.filter((g) => {
@@ -378,7 +391,7 @@ export default function DefaultEstimate({ onBack }: { onBack: () => void }) {
           <div className="row" style={{ marginTop: 6 }}>
             <button className="btn mini" disabled={!newGroup.trim()} onClick={() => { patch({ groupOrder: [...cfg.groupOrder, newGroup.trim()] }); setNewGroup(''); setMsg(`Группа «${newGroup.trim()}» создана`); }}>Создать</button>
           </div>
-          <div className="muted small" style={{ marginTop: 6 }}>Группа остаётся видимой, пока в ней есть видимые позиции или живые подгруппы; пустая группа без подгрупп скрывается (если не включён показ скрытых).</div>
+          <div className="muted small" style={{ marginTop: 6 }}>Пустая подгруппа видна только в том разделе, где жив её родитель; пустые группы верхнего уровня и новые пустые ветки видны везде как мишени.</div>
 
           <h5>Новая позиция каталога</h5>
           <label>Название</label>
@@ -406,12 +419,11 @@ export default function DefaultEstimate({ onBack }: { onBack: () => void }) {
             <button className="btn mini" onClick={() => {
               const t = ESTIMATE_TEMPLATES.find((x) => x.id === tpl);
               if (t) t.rows.forEach((r) => addCustom({ id: newId(), section: r.section, name: r.name, unit: r.unit, qty: r.qty, price: r.price }));
-              setMsg('Шаблон добавлен в общие строки');
+              setMsg('Шаблон добавлен в общие строки (в заказе — отдельный раздел)');
             }}>Добавить шаблон</button>
           </div>
           <div className="row" style={{ marginTop: 6 }}>
-            <button className="btn mini" onClick={() => addCustom({ id: newId(), section: 'mat', name: 'Материал (общий)', unit: 'шт', qty: 1, price: 0 })}>+ строка материала</button>
-            <button className="btn mini" onClick={() => addCustom({ id: newId(), section: 'work', name: 'Работа (общая)', unit: 'шт', qty: 1, price: 0 })}>+ строка работы</button>
+            <button className="btn mini" onClick={() => addCustom({ id: newId(), section: 'mat', name: 'Общая строка (материалы)', unit: 'шт', qty: 1, price: 0 })}>+ общая строка</button>
           </div>
         </div>
 
@@ -427,7 +439,11 @@ export default function DefaultEstimate({ onBack }: { onBack: () => void }) {
           {(tab === 'mat' || tab === 'work' || tab === 'custom') && (
             <div className="de-card">
               <h4>{tab === 'mat' ? 'Материалы' : tab === 'work' ? 'Работы' : 'Общие строки'} по умолчанию<span className="n">{visible.length} · избранных {cfg.favorites.length}</span></h4>
-              <div className="muted" style={{ marginBottom: 8 }}>Название правится прямо в строке (рамка появится при наведении); тяните за ⠿ на заголовок группы или подгруппы; ★ — избранное.</div>
+              <div className="muted" style={{ marginBottom: 8 }}>
+                {tab === 'custom'
+                  ? 'Общие строки (транспортные, накладные, комплекты) в смете заказа и в документе идут обособленным разделом «Прочее», не смешиваясь с материалами и работами.'
+                  : 'Название правится прямо в строке (рамка появится при наведении); тяните за ⠿ на заголовок группы или подгруппы; ★ — избранное.'}
+              </div>
               {!grouped && <div className="scroll tall">{renderTable(visible)}</div>}
               {grouped && <div className="scroll tall">{topGroups.map((g) => renderGroup(g, 0))}</div>}
             </div>
@@ -442,7 +458,7 @@ export default function DefaultEstimate({ onBack }: { onBack: () => void }) {
                     {projects.map((p) => <option key={p.id} value={p.id}>{p.name}{p.address ? ' · ' + p.address : ''}</option>)}
                   </select>
                 </div>
-                <span className="muted">Состав сметы заказа: избранные (★) + отмеченные позиции + свои строки, с общими настройками и правками заказа.</span>
+                <span className="muted">Состав сметы заказа: избранные (★) + отмеченные позиции + общие строки отдельным разделом, с общими настройками и правками заказа.</span>
               </div>
               {preview ? (
                 <>
@@ -451,17 +467,19 @@ export default function DefaultEstimate({ onBack }: { onBack: () => void }) {
                       <tr><th>Материалы</th><td className="num">{money(preview.est.totals.mat)} ₽</td></tr>
                       {preview.est.totals.markup > 0 && <tr><th>Наценка {cfg.markupPercent}%</th><td className="num">{money(preview.est.totals.markup)} ₽</td></tr>}
                       <tr><th>Работы ×{cfg.laborK.toFixed(2)}</th><td className="num">{money(preview.est.totals.work)} ₽</td></tr>
+                      {preview.est.totals.other > 0 && <tr><th>Прочее и общие строки</th><td className="num">{money(preview.est.totals.other)} ₽</td></tr>}
                       {preview.est.totals.vat > 0 && <tr><th>НДС {cfg.vatPercent}%</th><td className="num">{money(preview.est.totals.vat)} ₽</td></tr>}
                       <tr><th>ИТОГО</th><td className="num"><b>{money(preview.est.totals.total)} ₽</b></td></tr>
                     </tbody>
                   </table>
                   <div className="scroll" style={{ marginTop: 10 }}>
                     <table>
-                      <thead><tr><th>Позиция</th><th style={{ width: 64 }}>Ед.</th><th style={{ width: 80 }}>Кол-во</th><th style={{ width: 96 }}>Цена, ₽</th><th style={{ width: 104 }}>Сумма, ₽</th></tr></thead>
+                      <thead><tr><th>Позиция</th><th style={{ width: 90 }}>Раздел</th><th style={{ width: 64 }}>Ед.</th><th style={{ width: 80 }}>Кол-во</th><th style={{ width: 96 }}>Цена, ₽</th><th style={{ width: 104 }}>Сумма, ₽</th></tr></thead>
                       <tbody>
                         {preview.est.lines.map((l) => (
                           <tr key={l.key}>
                             <td>{l.name}</td>
+                            <td>{l.section === 'mat' ? 'Материалы' : l.section === 'work' ? 'Работы' : 'Прочее'}</td>
                             <td>{l.unit}</td>
                             <td className="num">{l.qty}</td>
                             <td className="num">{money(l.price)}</td>
@@ -542,7 +560,7 @@ export function PositionsPicker({ open, onClose, onAdd, existing, picked, onPick
     <Dialog
       title={onPick ? 'Состав сметы заказа' : 'Позиции из сметы по умолчанию'}
       sub={onPick
-        ? 'Отметьте строки расчёта проекта: количество и цена подтянутся автоматически. Позиции со ★ — избранные, они в смете всегда.'
+        ? 'Отметьте строки расчёта проекта: количество и цена подтянутся автоматически. Позиции со ★ — избранные, они в смете всегда. Общие строки добавляются отдельно в своём разделе.'
         : 'Отметьте нужные позиции и количества — они добавятся в смету этого заказа.'}
       onClose={onClose}
       footer={<>
