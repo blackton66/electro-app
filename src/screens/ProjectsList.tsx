@@ -53,7 +53,6 @@ export default function ProjectsList() {
     await openProject(await createProject(name.trim(), addr.trim(), type));
     setName(''); setAddr('');
   };
-  /* Полный бэкап: все проекты + все настройки (смета по умолчанию, Telegram, оформление). */
   const doBackup = async () => {
     setBusy('Готовлю бэкап…');
     try {
@@ -95,14 +94,14 @@ export default function ProjectsList() {
           <p className="muted">План помещений · стены и проёмы · автотрассы кабелей · щит, смета и отправка заказчику</p>
         </div>
         <div className="spacer" />
-        <button className="btn" onClick={() => setSettings(true)}>Смета по умолчанию</button>
+        {/* Единственная точка входа в смету по умолчанию — дублирующая кнопка из карточки удалена. */}
+        <button className="btn primary" onClick={() => setSettings(true)}>Смета по умолчанию</button>
       </header>
 
       <div className="card">
         <div className="row-between">
           <h2>Общие настройки сметы</h2>
           <div className="actions">
-            <button className="btn" onClick={() => setSettings(true)}>Редактировать</button>
             <button className="btn" onClick={() => void doBackup()} disabled={!!busy}>📦 Полный бэкап</button>
             <label className="btn" style={{ cursor: 'pointer' }}>Восстановить из бэкапа<input ref={backupRef} type="file" accept=".json" style={{ display: 'none' }} onChange={(e) => void doRestore(e.target.files?.[0] ?? null)} /></label>
           </div>
@@ -110,7 +109,7 @@ export default function ProjectsList() {
         <div className="muted small">
           Заданы цены: {Object.keys(cfg.prices).length} материалов и {Object.keys(cfg.workPrices).length} работ · общих строк: {cfg.custom.length} ·
           избранных: {cfg.favorites.length} · наценка {cfg.markupPercent}% · работы ×{cfg.laborK.toFixed(2)} · НДС {cfg.vatPercent}% · получателей Telegram: {recipients.length}.
-          Эти значения применяются ко всем заказам; в заказе их можно переопределить под конкретный запрос.
+          Эти значения применяются ко всем заказам; в заказе их можно переопределить под конкретный запрос. Открыть и изменить — кнопка «Смета по умолчанию» в шапке.
         </div>
         <div className="muted small" style={{ marginTop: 6 }}>
           Данные хранятся локально в браузере (IndexedDB + localStorage). «Полный бэкап» сохраняет все проекты и настройки одним файлом —

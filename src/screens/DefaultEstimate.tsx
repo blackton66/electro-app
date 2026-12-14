@@ -40,10 +40,14 @@ const PAGE_CSS = `
 .de-tab.on{background:linear-gradient(135deg,#c2622c,#e08a3c);color:#fff;border-color:transparent;box-shadow:0 5px 16px rgba(194,98,44,.3)}
 .de-status{padding:7px 14px;border-top:1px solid #e3dacb;background:#fffdf8;font-size:11.5px;color:#6f6455}
 .de-page .de-main .scroll,.de-page .de-main .scroll.tall{max-height:none;overflow:visible}
-.de-page .de-card td input[type=text]{max-width:560px}
-.de-page .de-card td input[type=number]{max-width:120px}
 .de-page .de-card table{table-layout:auto}
 .de-page .de-card th:first-child,.de-page .de-card td:first-child{width:26px}
+.de-page .de-card td input[type=number]{max-width:120px}
+/* Название позиции: прозрачный inline-редакт, рамка только при наведении/фокусе. */
+.de-page .nm-in{width:100%;max-width:none;border:1px solid transparent;background:transparent;border-radius:8px;padding:6px 8px;font:inherit;font-weight:600;color:var(--ink);transition:border-color .15s,background .15s,box-shadow .15s}
+.de-page .nm-in:hover{border-color:var(--line);background:#fff}
+.de-page .nm-in:focus{border-color:var(--bl);background:#fff;box-shadow:0 0 0 3px rgba(31,111,178,.14);outline:none}
+.de-page .nm-base{font-size:10.5px;color:var(--ink2);margin-top:2px}
 .de-fav{color:#b8860b}
 @media(max-width:900px){.de-body{grid-template-columns:1fr}.de-side{display:none}}
 `;
@@ -235,15 +239,16 @@ export default function DefaultEstimate({ onBack }: { onBack: () => void }) {
                   onDragEnd={() => { setDragKey(null); setOverRow(null); setOverGroup(null); }}>⠿</span>
               </td>
               <td>
-                <input type="text" title={p.name} value={p.name} onChange={(e) => {
+                <input className="nm-in" type="text" title={p.name} value={p.name} onChange={(e) => {
                   if (p.section === 'custom' && p.rowId) patchCustom(p.rowId, { name: e.target.value });
                   else setRename(p.key, e.target.value === p.base ? null : e.target.value);
                 }} />
-                {fav && <span className="pill ok de-fav" style={{ marginLeft: 6, padding: '1px 7px' }}>★ в каждом заказе</span>}
-                {p.section === 'custom' && <div className="muted">общая строка · кол-во {p.qty}</div>}
+                {p.name !== p.base && <div className="nm-base">база: {p.base}</div>}
+                {fav && <span className="pill ok de-fav" style={{ marginLeft: 0, marginTop: 3, padding: '1px 7px' }}>★ в каждом заказе</span>}
+                {p.section === 'custom' && <div className="nm-base">общая строка · кол-во {p.qty}</div>}
               </td>
               <td>{p.section === 'custom' && p.rowId
-                ? <input type="text" value={p.unit} onChange={(e) => patchCustom(p.rowId!, { unit: e.target.value })} />
+                ? <input className="nm-in" type="text" value={p.unit} onChange={(e) => patchCustom(p.rowId!, { unit: e.target.value })} />
                 : p.unit}</td>
               <td className="num">{p.def ? money(p.def) : '—'}</td>
               <td>
@@ -276,7 +281,7 @@ export default function DefaultEstimate({ onBack }: { onBack: () => void }) {
     </table>
   );
 
-  /* Вложенные группы: путь «Родитель / Подгруппа», отрисовка рекурсией с отступом. */
+  /* Вложенные группы: путь «Родитель / Подгруппа», рекурсия с отступом. */
   const renderGroup = (path: string, depth: number): ReactNode => {
     const rows = visible.filter((p) => groupOf(p) === path);
     const children = groups.filter((g) => g.startsWith(path + ' / '));
@@ -410,7 +415,7 @@ export default function DefaultEstimate({ onBack }: { onBack: () => void }) {
           {(tab === 'mat' || tab === 'work' || tab === 'custom') && (
             <div className="de-card">
               <h4>{tab === 'mat' ? 'Материалы' : tab === 'work' ? 'Работы' : 'Общие строки'} по умолчанию<span className="n">{visible.length} · избранных {cfg.favorites.length}</span></h4>
-              <div className="muted" style={{ marginBottom: 8 }}>Тяните строку за ⠿ на заголовок группы или подгруппы; ★ — избранное (всегда в смете заказа); текст в полях выделяется мышью.</div>
+              <div className="muted" style={{ marginBottom: 8 }}>Название правится прямо в строке (рамка появится при наведении); тяните за ⠿ на заголовок группы или подгруппы; ★ — избранное.</div>
               {!grouped && <div className="scroll tall">{renderTable(visible)}</div>}
               {grouped && <div className="scroll tall">{topGroups.map((g) => renderGroup(g, 0))}</div>}
             </div>
