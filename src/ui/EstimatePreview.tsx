@@ -4,12 +4,12 @@ import { tgMessage, useTelegram, type EstimateLine, type EstimateTotalsView } fr
 import { SendComposer } from './TelegramDialogs';
 
 const CSS = `
-.ep-scrim{position:fixed;inset:0;z-index:170;display:grid;place-items:center;padding:16px;background:radial-gradient(900px 520px at 20% 6%,rgba(194,98,44,.3),transparent 62%),radial-gradient(760px 460px at 86% 94%,rgba(12,110,95,.26),transparent 60%),rgba(20,16,12,.66);backdrop-filter:blur(5px);animation:epIn .18s ease}
+.ep-scrim{position:fixed;inset:0;z-index:170;display:grid;place-items:center;padding:14px;background:radial-gradient(900px 520px at 20% 6%,rgba(194,98,44,.3),transparent 62%),radial-gradient(760px 460px at 86% 94%,rgba(12,110,95,.26),transparent 60%),rgba(20,16,12,.66);backdrop-filter:blur(5px);animation:epIn .18s ease}
 @keyframes epIn{from{opacity:0}to{opacity:1}}
 @keyframes epUp{from{opacity:0;transform:translateY(14px) scale(.985)}to{opacity:1;transform:none}}
 .ep{--paper:#f6f3ec;--surf:#fffdf8;--surf2:#f1e9db;--ink:#2b2620;--mut:#6f6455;--line:#e3dacb;--cu:#c2622c;--cu2:#e08a3c;--am:#f5b83d;--te:#0c6e5f;--bl:#1f6fb2;--ok:#2fbf71;--bad:#c0392b;
-  width:min(1420px,100%);height:min(94vh,1000px);display:flex;flex-direction:column;overflow:hidden;background:var(--paper);color:var(--ink);border:1px solid #d8cdba;border-radius:16px;box-shadow:0 34px 90px rgba(0,0,0,.5);font:14px/1.45 "Segoe UI",system-ui,Arial,sans-serif;animation:epUp .22s cubic-bezier(.2,.8,.2,1)}
-.ep-h{display:flex;align-items:center;gap:12px;padding:12px 16px;background:linear-gradient(100deg,#fffdf8,#efe4d2);border-bottom:1px solid var(--line);position:relative;flex-wrap:wrap}
+  width:min(1420px,100%);height:min(94vh,1000px);max-height:94vh;display:flex;flex-direction:column;overflow:hidden;background:var(--paper);color:var(--ink);border:1px solid #d8cdba;border-radius:16px;box-shadow:0 34px 90px rgba(0,0,0,.5);font:14px/1.45 "Segoe UI",system-ui,Arial,sans-serif;animation:epUp .22s cubic-bezier(.2,.8,.2,1)}
+.ep-h{flex:0 0 auto;display:flex;align-items:center;gap:12px;padding:11px 16px;background:linear-gradient(100deg,#fffdf8,#efe4d2);border-bottom:1px solid var(--line);position:relative;flex-wrap:wrap}
 .ep-h::after{content:"";position:absolute;left:0;right:0;bottom:-2px;height:2px;background:linear-gradient(90deg,var(--cu),var(--cu2),var(--am),var(--te),var(--bl))}
 .ep-h .ic{width:34px;height:34px;border-radius:10px;display:grid;place-items:center;color:#fff;font-size:16px;background:linear-gradient(135deg,var(--cu),var(--cu2));box-shadow:0 6px 16px rgba(194,98,44,.34)}
 .ep-h b{font-size:15.5px;display:block}
@@ -19,8 +19,8 @@ const CSS = `
 .ep-kpi b{display:block;font-size:13px;color:var(--cu);font-variant-numeric:tabular-nums}
 .ep-x{margin-left:auto;width:31px;height:31px;border-radius:9px;border:1px solid var(--line);background:var(--surf);color:var(--mut);cursor:pointer;transition:.15s}
 .ep-x:hover{background:var(--bad);color:#fff;border-color:var(--bad);transform:rotate(90deg)}
-.ep-body{flex:1;display:grid;grid-template-columns:322px minmax(0,1fr);min-height:0}
-.ep-side{border-right:1px solid var(--line);background:linear-gradient(180deg,#fffdf8,#f3ecdf);overflow:auto;padding:12px}
+.ep-body{flex:1 1 auto;min-height:0;display:grid;grid-template-columns:322px minmax(0,1fr)}
+.ep-side{min-height:0;overflow:auto;border-right:1px solid var(--line);background:linear-gradient(180deg,#fffdf8,#f3ecdf);padding:12px}
 .ep-side h5{margin:14px 0 7px;font-size:10.5px;letter-spacing:1px;text-transform:uppercase;color:var(--cu);display:flex;align-items:center;gap:7px}
 .ep-side h5:first-child{margin-top:0}
 .ep-side h5::before{content:"";width:7px;height:7px;border-radius:2px;background:linear-gradient(135deg,var(--cu),var(--am))}
@@ -37,7 +37,7 @@ const CSS = `
 .ep .sw{display:flex;gap:6px;flex-wrap:wrap}
 .ep .sw button{width:24px;height:24px;border-radius:7px;border:2px solid transparent;cursor:pointer;box-shadow:0 2px 6px rgba(0,0,0,.18)}
 .ep .sw button.on{border-color:var(--ink);transform:scale(1.1)}
-.ep .btn{padding:7px 12px;border-radius:9px;border:1px solid var(--line);background:#fff;color:var(--ink);font:600 12.5px/1 inherit;cursor:pointer;transition:.15s}
+.ep .btn{padding:7px 12px;border-radius:9px;border:1px solid var(--line);background:#fff;color:var(--ink);font:600 12.5px/1 inherit;cursor:pointer;transition:.15s;flex:0 0 auto}
 .ep .btn:hover{border-color:var(--cu);color:var(--cu);transform:translateY(-1px)}
 .ep .btn:disabled{opacity:.45;cursor:not-allowed;transform:none}
 .ep .btn.pri{background:linear-gradient(135deg,var(--cu),var(--cu2));color:#fff;border-color:transparent;box-shadow:0 6px 18px rgba(194,98,44,.34)}
@@ -48,19 +48,20 @@ const CSS = `
 .ep .btn.bl:hover{color:#fff}
 .ep .btn.mini{padding:4px 9px;font-size:11.5px}
 .ep .mut{color:var(--mut);font-size:11.5px}
-.ep .pill{display:inline-flex;align-items:center;gap:6px;padding:4px 10px;border-radius:20px;font-size:11.5px;border:1px solid var(--line);background:#fff;color:var(--mut)}
+.ep .pill{display:inline-flex;align-items:center;gap:6px;padding:4px 10px;border-radius:20px;font-size:11.5px;border:1px solid var(--line);background:#fff;color:var(--mut);flex:0 0 auto}
 .ep .pill.ok{color:#1c7a4a;border-color:#bfe6cf;background:#f0fbf4}
 .ep .pill.bad{color:var(--bad);border-color:#e9c6c1;background:#fdeeec}
-.ep-main{display:flex;flex-direction:column;min-width:0;background:#ded4c4}
-.ep-bar{display:flex;gap:8px;align-items:center;padding:9px 12px;background:linear-gradient(100deg,#f3ecdf,#fffdf8);border-bottom:1px solid var(--line);flex-wrap:wrap}
+.ep-main{min-height:0;overflow:hidden;display:flex;flex-direction:column;background:#ded4c4}
+.ep-bar{flex:0 0 auto;display:flex;gap:8px;align-items:center;padding:8px 12px;background:linear-gradient(100deg,#f3ecdf,#fffdf8);border-bottom:1px solid var(--line);flex-wrap:wrap}
 .ep-tabs{display:flex;gap:5px}
 .ep-tab{padding:6px 12px;border-radius:8px;border:1px solid var(--line);background:#fff;cursor:pointer;font:600 12px/1 inherit;color:var(--mut)}
 .ep-tab.on{background:linear-gradient(135deg,var(--cu),var(--cu2));color:#fff;border-color:transparent}
-.ep-stage{flex:1;overflow:auto;padding:18px;display:grid;place-items:start center;background:
-  radial-gradient(700px 400px at 30% 0%,rgba(255,255,255,.5),transparent 60%),#ded4c4}
-.ep-frame{border:none;background:#fff;border-radius:10px;box-shadow:0 18px 46px rgba(30,22,14,.34);transform-origin:top center}
-.ep-msg{width:min(680px,100%);background:#eeffde;border-radius:14px 14px 14px 5px;padding:14px 16px;white-space:pre-wrap;font-size:13px;color:#1d2419;box-shadow:0 12px 30px rgba(30,22,14,.28)}
-.ep-f{display:flex;gap:9px;align-items:center;flex-wrap:wrap;padding:11px 16px;border-top:1px solid var(--line);background:linear-gradient(100deg,#efe4d2,#fffdf8)}
+.ep-stage{flex:1 1 auto;min-height:0;overflow:auto;padding:18px;display:block;background:radial-gradient(700px 400px at 30% 0%,rgba(255,255,255,.5),transparent 60%),#ded4c4}
+.ep-zoom{margin:0 auto;position:relative}
+.ep-frame{border:none;background:#fff;border-radius:10px;box-shadow:0 18px 46px rgba(30,22,14,.34);transform-origin:top left;display:block}
+.ep-msg{width:min(680px,100%);margin:0 auto;background:#eeffde;border-radius:14px 14px 14px 5px;padding:14px 16px;white-space:pre-wrap;font-size:13px;color:#1d2419;box-shadow:0 12px 30px rgba(30,22,14,.28)}
+.ep-f{flex:0 0 auto;display:flex;gap:9px;align-items:center;flex-wrap:wrap;padding:10px 16px;border-top:1px solid var(--line);background:linear-gradient(100deg,#efe4d2,#fffdf8)}
+.ep-f .note{flex:1 1 240px;min-width:0;color:var(--mut);font-size:11.5px}
 .ep-side::-webkit-scrollbar,.ep-stage::-webkit-scrollbar{width:11px;height:11px}
 .ep-side::-webkit-scrollbar-track,.ep-stage::-webkit-scrollbar-track{background:#ece3d3;border-radius:9px}
 .ep-side::-webkit-scrollbar-thumb,.ep-stage::-webkit-scrollbar-thumb{background:linear-gradient(180deg,var(--cu2),var(--cu));border-radius:9px;border:2px solid #ece3d3}
@@ -68,7 +69,7 @@ const CSS = `
 .ep-side,.ep-stage{scrollbar-width:thin;scrollbar-color:var(--cu) #ece3d3}
 .ep-logo{display:flex;gap:9px;align-items:center}
 .ep-logo img{width:40px;height:40px;object-fit:contain;background:#fff;border:1px solid var(--line);border-radius:9px}
-@media(max-width:1000px){.ep-body{grid-template-columns:1fr}.ep-side{max-height:38vh;border-right:none;border-bottom:1px solid var(--line)}}
+@media(max-width:1000px){.ep-body{grid-template-columns:1fr;grid-template-rows:minmax(0,38vh) minmax(0,1fr)}.ep-side{border-right:none;border-bottom:1px solid var(--line)}}
 `;
 
 interface Props {
@@ -89,9 +90,8 @@ export default function EstimatePreview({ open, onClose, project, address, lines
   const [sendOpen, setSendOpen] = useState(false);
   const [withFile, setWithFile] = useState(true);
   const [note, setNote] = useState('');
-  const [stageH, setStageH] = useState(760);
+  const [docH, setDocH] = useState(1200);
   const frameRef = useRef<HTMLIFrameElement>(null);
-  const stageRef = useRef<HTMLDivElement>(null);
   const logoRef = useRef<HTMLInputElement>(null);
 
   const set = <K extends keyof EstimateDocOptions>(k: K, v: EstimateDocOptions[K]) => setO((s) => ({ ...s, [k]: v }));
@@ -103,18 +103,25 @@ export default function EstimatePreview({ open, onClose, project, address, lines
     if (open) window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [open, onClose, sendOpen]);
-  useEffect(() => {
-    const el = stageRef.current; if (!el || !open) return;
-    const ro = new ResizeObserver(() => setStageH(Math.max(360, el.clientHeight - 36)));
-    ro.observe(el);
-    return () => ro.disconnect();
-  }, [open]);
 
   const html = useMemo(() => buildEstimateHtml({ project, address, lines, totals, options: o }), [project, address, lines, totals, o]);
   const msg = useMemo(() => tgMessage(project, address, lines, totals).replace(/<[^>]+>/g, ''), [project, address, lines, totals, o]);
   const t = docTotals(totals, o.discountPercent);
   const sizeKb = Math.max(1, Math.round(new Blob([html]).size / 1024));
   const frameW = device === 'a4' ? 900 : 390;
+
+  /* Высота документа измеряется по содержимому iframe, чтобы весь лист (итоги, условия,
+     подписи, подвал) был доступен прокруткой внешней области, а не обрезался. */
+  const measure = () => {
+    const d = frameRef.current?.contentDocument;
+    if (d && d.body) setDocH(Math.max(600, d.body.scrollHeight + 48));
+  };
+  useEffect(() => {
+    if (!open || tab !== 'doc') return;
+    const t1 = window.setTimeout(measure, 40);
+    const t2 = window.setTimeout(measure, 260);
+    return () => { window.clearTimeout(t1); window.clearTimeout(t2); };
+  }, [html, device, open, tab]);
 
   const download = () => {
     const a = document.createElement('a');
@@ -145,6 +152,14 @@ export default function EstimatePreview({ open, onClose, project, address, lines
     if (logoRef.current) logoRef.current.value = '';
   };
   const send = (file: boolean) => { setWithFile(file); setSendOpen(true); };
+  const scrollBottom = () => {
+    const el = document.querySelector('.ep-stage');
+    if (el) el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' });
+  };
+  const scrollTop = () => {
+    const el = document.querySelector('.ep-stage');
+    if (el) el.scrollTo({ top: 0, behavior: 'smooth' });
+  };
 
   if (!open) return null;
   return (
@@ -249,22 +264,25 @@ export default function EstimatePreview({ open, onClose, project, address, lines
                   <button className={device === 'mobile' ? 'ep-tab on' : 'ep-tab'} onClick={() => setDevice('mobile')}>Телефон</button>
                 </div>
                 <label className="mut" style={{ margin: 0 }}>Масштаб {Math.round(zoom * 100)}%</label>
-                <input type="range" min={0.5} max={1.2} step={0.02} value={zoom} style={{ width: 120 }} onChange={(e) => setZoom(Number(e.target.value))} />
+                <input type="range" min={0.5} max={1.2} step={0.02} value={zoom} style={{ width: 110 }} onChange={(e) => setZoom(Number(e.target.value))} />
+                <button className="btn mini" onClick={scrollTop} title="К началу документа">↑</button>
+                <button className="btn mini" onClick={scrollBottom} title="К итогам и подписям">↓</button>
               </>}
               <span className="pill">{sizeKb} КБ</span>
             </div>
-            <div className="ep-stage" ref={stageRef}>
+            <div className="ep-stage">
               {tab === 'doc'
-                ? <iframe ref={frameRef} className="ep-frame" title="Предпросмотр сметы" srcDoc={html}
-                    style={{ width: frameW, height: Math.round(stageH / zoom), transform: `scale(${zoom})`, marginBottom: Math.round(stageH * (zoom - 1)) }} />
+                ? <div className="ep-zoom" style={{ width: Math.round(frameW * zoom), height: Math.round(docH * zoom) }}>
+                    <iframe ref={frameRef} className="ep-frame" title="Предпросмотр сметы" srcDoc={html} onLoad={measure}
+                      style={{ width: frameW, height: docH, transform: `scale(${zoom})` }} />
+                  </div>
                 : <div className="ep-msg">{msg}</div>}
             </div>
           </div>
         </div>
 
         <div className="ep-f">
-          {note ? <span className="pill ok">{note}</span> : <span className="mut">Документ самодостаточный: открывается офлайн, печатается в A4, на телефоне таблицы превращаются в карточки.</span>}
-          <span style={{ flex: 1 }} />
+          <span className="note">{note || 'Документ самодостаточный: открывается офлайн, печатается в A4, на телефоне таблицы превращаются в карточки. Прокрутка справа показывает весь лист до подписей.'}</span>
           <button className="btn" onClick={() => void copy()}>Копировать HTML</button>
           <button className="btn" onClick={download}>Скачать HTML</button>
           <button className="btn bl" onClick={print} disabled={tab !== 'doc'}>Печать / PDF</button>
