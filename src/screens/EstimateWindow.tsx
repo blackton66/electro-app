@@ -88,7 +88,6 @@ export default function EstimateWindow({ onBack }: { onBack: () => void }) {
   const [sortMode, setSortMode] = useState<SortMode>(loadEwSort);
   const saveTimer = useRef<number | undefined>(undefined);
 
-  /* Автосохранение правок сметы заказа: дебаунс 900 мс + сброс при закрытии окна. */
   const scheduleSave = () => {
     if (saveTimer.current) window.clearTimeout(saveTimer.current);
     saveTimer.current = window.setTimeout(() => { saveTimer.current = undefined; void saveCurrent(); }, 900);
@@ -105,7 +104,6 @@ export default function EstimateWindow({ onBack }: { onBack: () => void }) {
   const lines = comp.lines;
   const totals = comp.totals;
 
-  /* Сортировка строк: применяется ко всем карточкам, CSV, документу и предпросмотру. */
   const sortedLines = useMemo(() => {
     const c = [...lines];
     if (sortMode === 'name') c.sort((a, b) => a.name.localeCompare(b.name, 'ru'));
@@ -118,9 +116,9 @@ export default function EstimateWindow({ onBack }: { onBack: () => void }) {
 
   const manualMode = local.manual !== false;
   const picked = local.picked ?? [];
+  const favSet = useMemo(() => new Set(cfg.favorites), [cfg.favorites]);
   const project = current?.name ?? 'Проект';
   const address = current?.address ?? '';
-  /* В документ и сообщение передаём факт (qty) и план (calcQty) раздельно; порядок = сортировка окна. */
   const tgLines: (EstimateLine & { calcQty?: number })[] = sortedLines.map((l) => ({ section: secLabel(l.section), name: l.name, unit: l.unit, qty: l.qty, price: l.price, sum: l.sum, calcQty: l.calcQty }));
 
   if (!data) return null;
@@ -150,6 +148,9 @@ export default function EstimateWindow({ onBack }: { onBack: () => void }) {
   const unhideLocal = (key: string) => setEst({ hidden: (local.hidden ?? []).filter((k) => k !== key) });
   const removePicked = (key: string) => setEst({ picked: picked.filter((k) => k !== key) });
   const setPicked = (keys: string[]) => setEst({ picked: keys });
+  /* Точечное исключение избранной (★) строки из этого заказа и возврат обратно. */
+  const excludeKey = (key: string) => setEst({ exclude: [...new Set([...(local.exclude ?? []), key])] });
+  const returnKey = (key: string) => setEst({ exclude: (local.exclude ?? []).filter((k) => k !== key) });
   const addCommon = () =>
     setEst({ custom: [...(local.custom ?? []), { id: newId(), section: 'work', name: 'Общая строка (заказ)', unit: 'компл', qty: 1, price: 0 }] });
   const patchCustom = (id: string, p: Partial<EstimateRow>) => setEst({ custom: (local.custom ?? []).map((r) => (r.id === id ? { ...r, ...p } : r)) });
@@ -170,7 +171,7 @@ export default function EstimateWindow({ onBack }: { onBack: () => void }) {
     Object.keys(local.prices ?? {}).length + Object.keys(local.workPrices ?? {}).length +
     Object.keys(local.buy ?? {}).length + Object.keys(local.workBuy ?? {}).length +
     (local.custom?.length ?? 0) + (local.hidden?.length ?? 0) + Object.keys(local.renames ?? {}).length +
-    (local.picked?.length ?? 0) + (local.inputM ? 1 : 0) +
+    (local.picked?.length ?? 0) + (local.exclude?.length ?? 0) + (local.inputM ? 1 : 0) +
     ['markupPercent', 'laborK', 'vatPercent', 'roundQty', 'manual'].filter((k) => (local as Record<string, unknown>)[k] !== undefined).length;
   const hiddenLocal = (local.hidden ?? []).filter((k) => !(cfg.hidden ?? []).includes(k));
   const autoRowCount = sortedLines.filter((l) => !l.custom && !isInputLine(l.key)).length;
@@ -211,11 +212,13 @@ export default function EstimateWindow({ onBack }: { onBack: () => void }) {
         const buyField = section === 'mat' ? 'buy' : 'workBuy';
         const localRename = (local.renames ?? {})[l.key];
         const input = isInputLine(l.key);
+        const fav = favSet.has(l.key);
         return (
           <tr key={l.key} style={input ? { background: '#fdf6ec' } : undefined}>
             <td>
               <input style={nameInp} value={localRename ?? l.name} placeholder={l.baseName} onChange={(e) => setRenameLocal(l.key, e.target.value)} />
               <span style={chip(l.priceSrc)}>{srcLabel(l.priceSrc)}</span>
+              {fav && <span style={chip('global')}>★ избранное</span>}
               {input && <span style={chip('local')}>ввод вручную</span>}
               {l.renamed && localRename === undefined && <span style={chip('global')}>имя по умолчанию</span>}
               {localRename !== undefined && <button className="btn mini" onClick={() => resetRenameLocal(l.key)}>↺ имя</button>}
@@ -235,7 +238,7 @@ export default function EstimateWindow({ onBack }: { onBack: () => void }) {
               {input
                 ? <button className="btn mini" title="Убрать ввод (длина = 0)" onClick={() => setEst({ inputM: 0 })}>убрать ввод</button>
                 : manualMode
-                  ? <button className="btn mini" title="Убрать строку из состава сметы" onClick={() => removePicked(l.key)}>убрать</button>
+                  ? <button className="btn mini" title={fav ? 'Исключить избранную строку из этого заказа (в остальных заказах она останется)' : 'Убрать строку из состава сметы'} onClick={() => (fav ? excludeKey(l.key) : removePicked(l.key))}>убрать</button>
                   : <button className="btn mini" onClick={() => hideLocal(l.key)}>скрыть</button>}
             </td>
           </tr>
@@ -333,12 +336,20 @@ export default function EstimateWindow({ onBack }: { onBack: () => void }) {
               <input type="number" step="1" value={local.roundQty ?? ''} placeholder={String(cfg.roundQty)} onChange={(e) => setEst({ roundQty: e.target.value === '' ? undefined : Number(e.target.value) })} />
             </label>
           </div>
-          <div className="muted" style={{ marginTop: 8 }}>Пример округления: 133 м при шаге {eff.roundQty || 0} → {roundUp(133, eff.roundQty)} м. НДС начисляется на материалы+наценку+работы+прочее.</div>
+          <div className="muted" style={{ marginTop: 8 }}>Пример округления: 133 м при шаге {eff.roundQty || 0} → {roundUp(133, eff.roundQty)} м. НДС начисляется на материалы+наценку+работы+прочее. Избранную (★) строку можно убрать из этого заказа кнопкой «убрать» — она попадёт в список исключений ниже.</div>
           {hiddenLocal.length > 0 && (
             <div style={{ marginTop: 10 }}>
               <div className="tool-caption">Скрытые строки заказа</div>
               <div className="actions">
                 {hiddenLocal.map((k) => <button key={k} className="btn mini" onClick={() => unhideLocal(k)}>{k.slice(2)} · вернуть</button>)}
+              </div>
+            </div>
+          )}
+          {(local.exclude ?? []).length > 0 && (
+            <div style={{ marginTop: 10 }}>
+              <div className="tool-caption">Исключённые избранные (★) в этом заказе</div>
+              <div className="actions">
+                {(local.exclude ?? []).map((k) => <button key={k} className="btn mini" title="Вернуть избранную строку в смету этого заказа" onClick={() => returnKey(k)}>{k.slice(2)} · вернуть</button>)}
               </div>
             </div>
           )}
@@ -420,7 +431,7 @@ export default function EstimateWindow({ onBack }: { onBack: () => void }) {
         <div className="ew-card no-print">
           <h4>Документ и отправка заказчику<span className="n">{tg.recipients.length} получателей</span></h4>
           <div className="muted" style={{ marginBottom: 9 }}>
-            В документ и сообщение попадают факты и текущий порядок сортировки окна («{sortLabel}»).
+            В документ и сообщение попадают факты и текущий порядок сортировки окна («{sortLabel}»); исключённые избранные строки не попадают.
             Оформление документа (шапка, логотип, акцент, разделы, условия, скидка, подпись) настраивается в окне предпросмотра и запоминается.
           </div>
           <div className="row" style={{ marginBottom: 10 }}>

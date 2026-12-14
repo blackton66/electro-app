@@ -215,13 +215,14 @@ export function buildEstimate(data: PlanData, calcs: CircuitCalc[], eff: Effecti
 }
 
 /* Состав сметы заказа. В ручном режиме выбранные (picked) и избранные (favorites)
-   позиции собираются всегда; материалы, которых нет в расчёте проекта (например
-   «Автомат 2-полюсный 40А»), создаются отдельной строкой с планом 0 — факт
-   выставляется вручную в окне заказа, цена и имя берутся из сметы по умолчанию. */
+   позиции собираются всегда, кроме ключей из estimate.exclude — точечного
+   исключения избранного в конкретном заказе. Материалы вне расчёта проекта
+   создаются строкой с планом 0 и фактом для ручного ввода. */
 export function composeEstimate(data: PlanData, calcs: CircuitCalc[], eff: Effective): { lines: EstLine[]; totals: EstTotals } {
   const manual = data.estimate?.manual !== false;
   const picked = new Set(data.estimate?.picked ?? []);
   const fav = new Set(eff.favorites);
+  const excl = new Set(data.estimate?.exclude ?? []);
   const full = buildEstimate(data, calcs, eff);
   const inputM = Math.max(0, data.estimate?.inputM ?? 0);
   const inputMatKey = 'm:' + INPUT_MAT_BASE;
@@ -231,7 +232,7 @@ export function composeEstimate(data: PlanData, calcs: CircuitCalc[], eff: Effec
     const have = new Set(full.lines.map((l) => l.key));
     const dn = (key: string, base: string) => { const r = eff.renames[key]; return r && r.trim() ? r : base; };
     const synth: EstLine[] = [];
-    const force = new Set<string>([...picked, ...fav]);
+    const force = new Set<string>([...picked, ...fav].filter((k) => !excl.has(k)));
     force.forEach((k) => {
       if (!k.startsWith('m:') || have.has(k) || eff.hidden.includes(k)) return;
       const name = k.slice(2);
@@ -249,7 +250,9 @@ export function composeEstimate(data: PlanData, calcs: CircuitCalc[], eff: Effec
   }
 
   const lines = linesBase.filter((l) =>
-    (l.custom || isInputLine(l.key) || (inputM > 0 && l.key === inputMatKey) ? true : manual ? (picked.has(l.key) || fav.has(l.key)) : true));
+    (l.custom || isInputLine(l.key) || (inputM > 0 && l.key === inputMatKey)
+      ? true
+      : manual ? ((picked.has(l.key) || fav.has(l.key)) && !excl.has(l.key)) : true));
   const mat = lines.filter((l) => l.section === 'mat').reduce((s, l) => s + l.sum, 0);
   const workBase = lines.filter((l) => l.section === 'work').reduce((s, l) => s + l.sum, 0);
   const other = lines.filter((l) => l.section === 'other').reduce((s, l) => s + l.sum, 0);
