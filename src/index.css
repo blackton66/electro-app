@@ -37,6 +37,13 @@ h3 { font-size: 14px; margin: 0 0 10px; text-transform: uppercase; letter-spacin
 .form-col { display: flex; flex-direction: column; gap: 10px; }
 label { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--ink2); font-weight: 600; letter-spacing: .2px; }
 label.check { flex-direction: row; align-items: center; gap: 7px; font-weight: 500; }
+/* Глобальная страховка: любой лейбл с чекбоксом — строка слева направо, без центрирования,
+   поверх локальных CSS диалогов (SendComposer, PriceSync и т.д.). */
+label:has(input[type=checkbox]) {
+  flex-direction: row !important; align-items: center !important; justify-content: flex-start !important;
+  text-align: left !important; gap: 7px !important; font-weight: 500;
+}
+label:has(input[type=checkbox]) > input[type=checkbox] { flex: 0 0 auto !important; margin: 0 !important; }
 input, select { padding: 7px 9px; border: 1px solid var(--line2); border-radius: 7px; font-size: 14px; background: var(--surface); color: var(--ink); transition: border-color .15s, box-shadow .15s; }
 input:focus, select:focus { outline: none; border-color: var(--volt); box-shadow: 0 0 0 3px rgba(31, 111, 178, .18); }
 input[type=checkbox] { width: 16px; height: 16px; padding: 0; accent-color: var(--copper); }
