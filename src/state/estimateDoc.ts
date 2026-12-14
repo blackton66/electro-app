@@ -357,14 +357,14 @@ export function buildEstimateHtml(input: DocInput): string {
     ? '<section class="kpis">'
       + '<div class="kpi"><span class="k-l">Материалы</span><b class="k-v">' + rub(t.mat) + '</b><span class="k-s">' + mats.length + ' позиций</span></div>'
       + '<div class="kpi"><span class="k-l">Работы</span><b class="k-v">' + rub(t.work) + '</b><span class="k-s">' + works.length + ' позиций</span></div>'
-      + (otherSum ? '<div class="kpi"><span class="k-l">Прочее и общие строки</span><b class="k-v">' + rub(otherSum) + '</b><span class="k-s">' + others.length + ' позиций</span></div>' : '')
-      + '<div class="kpi kpi-main"><span class="k-l">Итого по смете</span><b class="k-v">' + rub(t.grand) + '</b><span class="k-s">' + (t.discount ? 'со скидкой ' + docMoney(o.discountPercent) + '%' : 'к оплате по смете') + '</span></div>'
+      + (otherSum ? '<div class="kpi"><span class="k-l">Прочее</span><b class="k-v">' + rub(otherSum) + '</b><span class="k-s">' + others.length + ' позиций</span></div>' : '')
+      + '<div class="kpi kpi-main"><span class="k-l">Итого</span><b class="k-v">' + rub(t.grand) + '</b><span class="k-s">' + (t.discount ? 'со скидкой ' + docMoney(o.discountPercent) + '%' : 'к оплате по смете') + '</span></div>'
       + '</section>'
     : '';
 
   const body = o.groupSections
-    ? tableHtml('Расходные материалы', mats, o, 'mat', 'Материалы')
-      + tableHtml('Электромонтажные работы', works, o, 'work', 'Работы')
+    ? tableHtml('', mats, o, 'mat', 'Расходные материалы')
+      + tableHtml('', works, o, 'work', 'Электромонтажные работы')
       + (others.length ? tableHtml('', others, o, 'other', 'Прочее') : '')
     : tableHtml('Состав сметы', lines, o, 'mat', 'Смета');
 
