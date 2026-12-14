@@ -14,17 +14,18 @@ import NumInput from '../ui/NumInput';
 type Tab = 'mat' | 'work' | 'custom' | 'preview';
 interface Pos { key: string; section: 'mat' | 'work' | 'custom'; name: string; base: string; unit: string; def: number; price: number; hidden: boolean; extra: boolean; rowId?: string; qty?: number; }
 
-/* Inline-стили чекбоксов: бокс слева, подпись справа, независимо от глобального CSS. */
-const chkLabel: React.CSSProperties = { display: 'flex', alignItems: 'center', gap: 8, justifyContent: 'flex-start', textAlign: 'left', cursor: 'pointer', fontSize: 12.5, color: '#2b2620', margin: '6px 0 3px', lineHeight: 1.3 };
+/* Чекбокс в одну строку: класс check (конвенция index.css) + inline row-direction как страховка. */
+const chkLabel: React.CSSProperties = { display: 'flex', flexDirection: 'row', alignItems: 'center', gap: 8, justifyContent: 'flex-start', textAlign: 'left', cursor: 'pointer', fontSize: 12.5, color: '#2b2620', margin: '6px 0 3px', lineHeight: 1.3, fontWeight: 500 };
 const chkBox: React.CSSProperties = { width: 15, height: 15, flex: '0 0 15px', margin: 0, accentColor: '#c2622c', cursor: 'pointer', display: 'inline-block' };
 
 const PAGE_CSS = `
-.de-page{position:fixed;inset:0;z-index:120;display:flex;flex-direction:column;background:
+.de-page{--paper:#f6f3ec;--surf:#fffdf8;--surf2:#f1e9db;--ink:#2b2620;--ink2:#6f6455;--line:#e3dacb;--cu:#c2622c;--cu2:#e08a3c;--am:#f5b83d;--te:#0c6e5f;--bl:#1f6fb2;--ok:#2fbf71;--bad:#c0392b;
+  position:fixed;inset:0;z-index:120;display:flex;flex-direction:column;background:
   radial-gradient(900px 460px at 88% -8%,rgba(31,111,178,.10),transparent 62%),
   radial-gradient(760px 420px at -6% 106%,rgba(194,98,44,.14),transparent 60%),#f6f3ec;
   color:#2b2620;font:14px/1.45 "Segoe UI",system-ui,Arial,sans-serif}
 .de-top{display:flex;align-items:center;gap:10px;padding:10px 14px;background:linear-gradient(100deg,#fffdf8,#efe4d2);border-bottom:1px solid #e3dacb;position:relative;flex-wrap:wrap}
-.de-top::after{content:"";position:absolute;left:0;right:0;bottom:-2px;height:2px;background:linear-gradient(90deg,#c2622c,#e08a3c,#f5b83d,#0c6e5f,#1f6fb2)}
+.de-top::after{content:"";position:absolute;left:0;right:0;bottom:-2px;height:2px;background:linear-gradient(90deg,var(--cu),var(--cu2),var(--am),var(--te),var(--bl))}
 .de-top .t{font-weight:700}
 .de-top .s{font-size:11.5px;color:#6f6455}
 .de-body{flex:1;display:grid;grid-template-columns:274px minmax(0,1fr);min-height:0}
@@ -32,14 +33,10 @@ const PAGE_CSS = `
 .de-main{overflow:auto;padding:14px}
 .de-side h5{margin:12px 0 6px;font-size:10.5px;letter-spacing:1px;text-transform:uppercase;color:#c2622c}
 .de-side h5:first-child{margin-top:0}
-.de-side label{display:block;font-size:11.5px;color:#6f6455;margin:8px 0 3px;text-align:left}
-/* Страховка чекбоксов: бокс и подпись в одну строку слева, поверх любых глобальных правил. */
-.de-side label:has(> input[type=checkbox]),.de-side label.chk,
-.de-page label:has(> input[type=checkbox]),.de-page label.chk{
-  display:flex !important;align-items:center !important;justify-content:flex-start !important;text-align:left !important;gap:8px !important}
-.de-side label:has(> input[type=checkbox]) > input[type=checkbox],.de-side label.chk > input[type=checkbox],
-.de-page label:has(> input[type=checkbox]) > input[type=checkbox],.de-page label.chk > input[type=checkbox]{
-  width:15px !important;height:15px !important;flex:0 0 15px !important;margin:0 !important;accent-color:#c2622c !important;display:inline-block !important}
+.de-side label:not(.check){display:block;font-size:11.5px;color:#6f6455;margin:8px 0 3px;text-align:left}
+/* Страховка: любой чекбокс-лейбл на странице — строка, поверх глобального label{flex-direction:column}. */
+.de-page label.check,.de-page label:has(> input[type=checkbox]){display:flex !important;flex-direction:row !important;align-items:center !important;justify-content:flex-start !important;text-align:left !important;gap:8px !important}
+.de-page label.check > input[type=checkbox],.de-page label:has(> input[type=checkbox]) > input[type=checkbox]{width:15px !important;height:15px !important;flex:0 0 15px !important;margin:0 !important;accent-color:#c2622c !important;display:inline-block !important}
 .de-tabs{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:12px}
 .de-tab{padding:7px 13px;border-radius:9px;border:1px solid #e3dacb;background:#fffdf8;cursor:pointer;font-weight:600;font-size:12.5px;color:#6f6455}
 .de-tab.on{background:linear-gradient(135deg,#c2622c,#e08a3c);color:#fff;border-color:transparent;box-shadow:0 5px 16px rgba(194,98,44,.3)}
@@ -213,7 +210,6 @@ export default function DefaultEstimate({ onBack }: { onBack: () => void }) {
             onDragLeave={() => setOverRow((v) => (v === p.key ? null : v))}
             onDrop={(e) => { e.preventDefault(); if (dragKey) reorder(dragKey, p.key); setDragKey(null); setOverRow(null); }}
           >
-            {/* Перетаскивание только за ручку: выделение текста в полях не срывается в drag. */}
             <td>
               <span className="grip" title="Тяните, чтобы изменить порядок/группу" draggable
                 onDragStart={(e) => { setDragKey(p.key); e.dataTransfer.setData('text/plain', p.key); e.dataTransfer.effectAllowed = 'move'; }}
@@ -269,7 +265,7 @@ export default function DefaultEstimate({ onBack }: { onBack: () => void }) {
         <button className="btn" onClick={() => setTgOpen(true)}>Получатели и токен</button>
         <button className="btn te" onClick={() => setXl(true)}>Импорт Excel</button>
         <button className="btn" onClick={exportCfg}>Экспорт настроек</button>
-        <label className="btn" style={{ cursor: 'pointer' }}>Импорт настроек<input type="file" accept=".json" style={{ display: 'none' }} onChange={(e) => importCfg(e.target.files?.[0] ?? null)} /></label>
+        <label className="btn" style={{ cursor: 'pointer', display: 'inline-flex', flexDirection: 'row', alignItems: 'center' }}>Импорт настроек<input type="file" accept=".json" style={{ display: 'none' }} onChange={(e) => importCfg(e.target.files?.[0] ?? null)} /></label>
         <button className="btn dgr" onClick={() => { if (confirm('Сбросить смету по умолчанию целиком?')) resetAll(); }}>Сбросить всё</button>
       </div>
 
@@ -290,8 +286,8 @@ export default function DefaultEstimate({ onBack }: { onBack: () => void }) {
 
           <h5>Поиск и вид</h5>
           <input type="text" value={q} placeholder="Поиск по названию / группе" onChange={(e) => setQ(e.target.value)} />
-          <label className="chk" style={chkLabel}><input style={chkBox} type="checkbox" checked={showHidden} onChange={(e) => setShowHidden(e.target.checked)} /><span>показывать скрытые позиции</span></label>
-          <label className="chk" style={chkLabel}><input style={chkBox} type="checkbox" checked={grouped} onChange={(e) => setGrouped(e.target.checked)} /><span>группировать по типу</span></label>
+          <label className="check" style={chkLabel}><input style={chkBox} type="checkbox" checked={showHidden} onChange={(e) => setShowHidden(e.target.checked)} /><span>показывать скрытые позиции</span></label>
+          <label className="check" style={chkLabel}><input style={chkBox} type="checkbox" checked={grouped} onChange={(e) => setGrouped(e.target.checked)} /><span>группировать по типу</span></label>
           <div className="row" style={{ marginTop: 8 }}>
             <button className="btn mini" onClick={() => setCollapsed(Object.fromEntries(groups.map((g) => [g, true])))}>Свернуть все</button>
             <button className="btn mini" onClick={() => setCollapsed({})}>Развернуть все</button>
@@ -316,9 +312,7 @@ export default function DefaultEstimate({ onBack }: { onBack: () => void }) {
           </div>
           <label>Цена по умолчанию, ₽</label>
           <NumInput value={newPrice} min={0} step={1} onCommit={(v) => setNewPrice(v)} style={{ width: '100%' }} />
-          <div className="row" style={{ marginTop: 6 }}>
-            <button className="btn mini te" disabled={!newName.trim()} onClick={createPos}>Добавить позицию</button>
-          </div>
+          <button className="btn pri" style={{ width: '100%', marginTop: 8 }} disabled={!newName.trim()} onClick={createPos}>Добавить позицию</button>
           <div className="muted small" style={{ marginTop: 6 }}>
             Работа встаёт в каталог работ (вкладка «Работы»), материал — в каталог материалов; группа присваивается по типу автоматически,
             изменить можно перетаскиванием за ⠿ или селектом «Группа». Количество работ задаётся в конкретном заказе.

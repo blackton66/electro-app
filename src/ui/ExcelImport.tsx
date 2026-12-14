@@ -8,8 +8,11 @@ export const money = (n: number) => new Intl.NumberFormat('ru-RU', { maximumFrac
 /* Минимальный контракт строки сметы: хватает и EstLine, и позициям каталога. */
 export interface SlimLine { key: string; baseName: string; name: string; unit: string; price: number; }
 
-/* Стили применяются и к диалогу (.de), и к полноэкранной смете по умолчанию (.de-page),
-   иначе таблицы/инпуты на странице не получали ширину и оставались узкими. */
+/* Чекбокс в одну строку: класс check (конвенция index.css) + inline row-direction. */
+const chkLabel: React.CSSProperties = { display: 'flex', flexDirection: 'row', alignItems: 'center', gap: 8, justifyContent: 'flex-start', textAlign: 'left', cursor: 'pointer', fontSize: 12.5, color: '#2b2620', margin: '4px 0', lineHeight: 1.3, fontWeight: 500 };
+const chkBox: React.CSSProperties = { width: 15, height: 15, flex: '0 0 15px', margin: 0, accentColor: '#c2622c', cursor: 'pointer', display: 'inline-block' };
+
+/* Стили применяются и к диалогу (.de), и к полноэкранной смете по умолчанию (.de-page). */
 export const EST_CSS = `
 .de-scrim{position:fixed;inset:0;z-index:155;display:grid;place-items:center;padding:18px;background:rgba(22,18,14,.62);backdrop-filter:blur(4px)}
 .de{--paper:#f6f3ec;--surf:#fffdf8;--surf2:#f1e9db;--ink:#2b2620;--ink2:#6f6455;--line:#e3dacb;--cu:#c2622c;--cu2:#e08a3c;--am:#f5b83d;--te:#0c6e5f;--bl:#1f6fb2;--bad:#c0392b;
@@ -27,7 +30,7 @@ export const EST_CSS = `
 .de-card::before{content:"";position:absolute;left:0;top:0;bottom:0;width:3px;background:linear-gradient(180deg,var(--cu),var(--am),var(--te))}
 .de-card>h4{margin:0 0 10px;font-size:11px;letter-spacing:.9px;text-transform:uppercase;color:var(--cu);display:flex;gap:8px;align-items:center}
 .de-card>h4 .n{margin-left:auto;background:var(--surf2);border-radius:20px;padding:1px 9px;font-size:10.5px;color:var(--ink2)}
-:is(.de,.de-page) input[type=text],:is(.de,.de-page) input[type=number],:is(.de,.de-page) select{width:100%;box-sizing:border-box;padding:6px 8px;border:1px solid var(--line);border-radius:9px;background:#fff;color:var(--ink);font:inherit}
+:is(.de,.de-page) input[type=text],:is(.de,.de-page) input[type=number],:is(.de,.de-page) select{width:100%;box-sizing:border-box;padding:6px 8px;border:1px solid var(--line);border-radius:9px;background:#fff;color:var(--ink);font:inherit;text-align:left}
 :is(.de,.de-page) input:focus,:is(.de,.de-page) select:focus{outline:none;border-color:var(--bl);box-shadow:0 0 0 3px rgba(31,111,178,.16)}
 :is(.de,.de-page) input[type=range]{width:100%;accent-color:var(--cu)}
 :is(.de,.de-page) .row{display:flex;gap:9px;align-items:center;flex-wrap:wrap}
@@ -55,8 +58,8 @@ export const EST_CSS = `
 .de-b::-webkit-scrollbar-track,:is(.de,.de-page) .scroll::-webkit-scrollbar-track,.de-side::-webkit-scrollbar-track,.de-main::-webkit-scrollbar-track{background:#ece3d3;border-radius:9px}
 .de-b::-webkit-scrollbar-thumb,:is(.de,.de-page) .scroll::-webkit-scrollbar-thumb,.de-side::-webkit-scrollbar-thumb,.de-main::-webkit-scrollbar-thumb{background:linear-gradient(180deg,var(--cu2,#e08a3c),var(--cu,#c2622c));border-radius:9px;border:2px solid #ece3d3}
 .de-b,:is(.de,.de-page) .scroll,.de-side,.de-main{scrollbar-width:thin;scrollbar-color:#c2622c #ece3d3}
-:is(.de,.de-page) .chk{display:flex;gap:7px;align-items:center;font-size:12.5px;cursor:pointer}
-:is(.de,.de-page) .chk input{width:15px;height:15px;accent-color:var(--cu)}
+:is(.de,.de-page) label.check{display:flex !important;flex-direction:row !important;align-items:center !important;justify-content:flex-start !important;text-align:left !important;gap:8px !important;font-size:12.5px !important;color:var(--ink) !important;margin:4px 0 !important}
+:is(.de,.de-page) label.check > input[type=checkbox]{width:15px !important;height:15px !important;flex:0 0 15px !important;margin:0 !important;accent-color:#c2622c !important;display:inline-block !important}
 :is(.de,.de-page) .empty{padding:16px;text-align:center;color:var(--ink2);font-size:12.5px;border:1px dashed var(--line);border-radius:10px;background:#fff}
 .de-gh{display:flex;align-items:center;gap:9px;padding:8px 10px;margin-top:8px;border:1px solid var(--line);border-radius:10px;background:linear-gradient(100deg,#f3ecdf,#fffdf8);cursor:pointer;user-select:none;transition:.15s}
 .de-gh:first-child{margin-top:0}
@@ -196,9 +199,9 @@ export default function ExcelImport({ open, onClose, matLines, workLines }: Prop
           {msg && <span className={msg.ok ? 'pill ok' : 'pill bad'}>{msg.text}</span>}
         </div>
         <div className="row" style={{ marginTop: 9 }}>
-          <label className="chk"><input type="checkbox" checked={addNew} onChange={(e) => setAddNew(e.target.checked)} />Добавить новые позиции прайса в каталог ({fresh.length})</label>
-          <label className="chk"><input type="checkbox" checked={rename} onChange={(e) => setRename(e.target.checked)} />Переименовать позиции под прайс</label>
-          <label className="chk"><input type="checkbox" checked={regroup} onChange={(e) => setRegroup(e.target.checked)} />Разложить по группам по типу</label>
+          <label className="check" style={chkLabel}><input style={chkBox} type="checkbox" checked={addNew} onChange={(e) => setAddNew(e.target.checked)} /><span>Добавить новые позиции прайса в каталог ({fresh.length})</span></label>
+          <label className="check" style={chkLabel}><input style={chkBox} type="checkbox" checked={rename} onChange={(e) => setRename(e.target.checked)} /><span>Переименовать позиции под прайс</span></label>
+          <label className="check" style={chkLabel}><input style={chkBox} type="checkbox" checked={regroup} onChange={(e) => setRegroup(e.target.checked)} /><span>Разложить по группам по типу</span></label>
         </div>
       </div>
 
