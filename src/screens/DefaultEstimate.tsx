@@ -88,10 +88,9 @@ export default function DefaultEstimate({ onBack }: { onBack: () => void }) {
   const [tab, setTab] = useState<Tab>('mat');
   const [sortMode, setSortMode] = useState<SortMode>(loadSort);
   const [q, setQ] = useState('');
-  const [showHidden, setShowHidden] = useState(false);
+  const [showHidden, setShowHidden] = useState(true);
   const [favOnly, setFavOnly] = useState(false);
   const [grouped, setGrouped] = useState(true);
-  /* Свёрнутость аккордеона — отдельно для каждой вкладки; по умолчанию всё свёрнуто. */
   const [openMap, setOpenMap] = useState<Record<string, Record<string, boolean>>>({});
   const [newGroup, setNewGroup] = useState('');
   const [subFor, setSubFor] = useState<string | null>(null);
@@ -138,7 +137,6 @@ export default function DefaultEstimate({ onBack }: { onBack: () => void }) {
     return all.sort((a, b) => (idx.get(a.key) ?? 1e6) - (idx.get(b.key) ?? 1e6));
   }, [cfg]);
 
-  /* Путь группы позиции всегда с префиксом её раздела: mat:: / work:: / custom:: */
   const groupOf = (p: Pos) => normGroup(cfg.groups[p.key] ?? classifyItem(p.base, p.section), p.section);
   const dispPath = (p: string) => dispGroup(p);
   const groupName = (path: string) => dispPath(path).split(' / ').pop() ?? path;
@@ -151,7 +149,6 @@ export default function DefaultEstimate({ onBack }: { onBack: () => void }) {
   const tabPos = positions.filter((p) => p.section === listTab);
   const visible = tabPos.filter(matches);
 
-  /* Сортировка внутри групп: по имени (по умолчанию), по цене или ручной порядок posOrder. */
   const sortRows = (rows: Pos[]): Pos[] => {
     if (sortMode === 'manual') return rows;
     const c = [...rows];
@@ -215,6 +212,12 @@ export default function DefaultEstimate({ onBack }: { onBack: () => void }) {
     positions.forEach((p) => { map[p.key] = p.section + '::' + classifyItem(p.base, p.section); });
     setGroups(map);
     setMsg('Позиции разложены по группам по типу (внутри своего раздела)');
+  };
+  const unhideAll = () => {
+    if (!cfg.hidden.length) return;
+    if (!confirm(`Вернуть все скрытые позиции базы в смету (${cfg.hidden.length} шт.)? Скрытия в конкретных заказах не затрагиваются.`)) return;
+    patch({ hidden: [] });
+    setMsg('Все скрытые позиции базы возвращены в смету');
   };
   const createTop = () => {
     const n = newGroup.trim();
@@ -337,7 +340,7 @@ export default function DefaultEstimate({ onBack }: { onBack: () => void }) {
               <td>
                 <NumInput value={p.price} step={0.01} title="Цена по умолчанию; при стирании поле остаётся пустым" onCommit={(v) => commitPrice(p, v)} style={{ width: '100%' }} />
               </td>
-              <td><button className={p.hidden ? 'btn mini dgr' : 'btn mini te'} onClick={() => toggleHidden(p.key)}>{p.hidden ? 'скрыта' : 'в смете'}</button></td>
+              <td><button className={p.hidden ? 'btn mini dgr' : 'btn mini te'} title={p.hidden ? 'Скрыта в базе: не добавляется в новые заказы по умолчанию' : 'Позиция в смете по умолчанию'} onClick={() => toggleHidden(p.key)}>{p.hidden ? 'скрыта' : 'в смете'}</button></td>
               <td><button className={fav ? 'btn mini te' : 'btn mini'} title={fav ? 'Убрать из избранного (не добавлять в каждый заказ)' : 'В избранное: позиция всегда попадает в смету заказа'} onClick={() => toggleFavorite(p.key)}>{fav ? '★' : '☆'}</button></td>
               <td>
                 <select value={groupOf(p)} onChange={(e) => move(p.key, e.target.value)} title={dispPath(groupOf(p))}>
@@ -451,7 +454,11 @@ export default function DefaultEstimate({ onBack }: { onBack: () => void }) {
             <button className="btn mini" onClick={() => setOpenMap((m) => ({ ...m, [tab]: Object.fromEntries(groups.map((g) => [g, true])) }))}>Развернуть все</button>
           </div>
           <div className="row" style={{ marginTop: 6 }}><button className="btn mini te" onClick={autoGroup}>Автогруппы по типу</button></div>
-          <div className="muted small" style={{ marginTop: 6 }}>Свёрнутость и сортировка запоминаются отдельно; при открытии окна группы свёрнуты, сортировка — {sortLabel}.</div>
+          <div className="row" style={{ marginTop: 6 }}>
+            <span className={cfg.hidden.length ? 'pill bad' : 'pill'}>скрыто в базе: {cfg.hidden.length}</span>
+            <button className="btn mini" disabled={!cfg.hidden.length} onClick={unhideAll}>Вернуть все скрытые</button>
+          </div>
+          <div className="muted small" style={{ marginTop: 6 }}>«Скрыта» в базе = не показывается в окне выбора и не добавляется по умолчанию; вернуть можно здесь или кнопкой «в смете» в строке. Свёрнутость и сортировка запоминаются по вкладкам.</div>
 
           <h5>Группы и подгруппы</h5>
           <input type="text" value={newGroup} placeholder="Новая группа в этом разделе…" onChange={(e) => setNewGroup(e.target.value)} />
@@ -505,11 +512,11 @@ export default function DefaultEstimate({ onBack }: { onBack: () => void }) {
 
           {(tab === 'mat' || tab === 'work' || tab === 'custom') && (
             <div className="de-card">
-              <h4>{tab === 'mat' ? 'Материалы' : tab === 'work' ? 'Работы' : 'Общие строки'} по умолчанию<span className="n">{visible.length} · избранных {cfg.favorites.length} · сортировка {sortLabel}</span></h4>
+              <h4>{tab === 'mat' ? 'Материалы' : tab === 'work' ? 'Работы' : 'Общие строки'} по умолчанию<span className="n">{visible.length} · избранных {cfg.favorites.length} · скрыто {cfg.hidden.length}</span></h4>
               <div className="muted" style={{ marginBottom: 8 }}>
                 {tab === 'custom'
                   ? 'Общие строки (транспортные, накладные, комплекты) в смете заказа и в документе идут обособленным разделом «Прочее», не смешиваясь с материалами и работами.'
-                  : 'Название правится прямо в строке (рамка появится при наведении); тяните за ⠿ на заголовок группы или подгруппы своего раздела; ★ — избранное.'}
+                  : 'Название правится прямо в строке (рамка появится при наведении); тяните за ⠿ на заголовок группы или подгруппы своего раздела; ★ — избранное; «скрыта» — не попадает в новые заказы и не видна в окне выбора.'}
               </div>
               {!grouped && <div className="scroll tall">{renderTable(sortRows(visible))}</div>}
               {grouped && <div className="scroll tall">{topGroups.map((g) => renderGroup(g, 0))}</div>}
@@ -525,7 +532,7 @@ export default function DefaultEstimate({ onBack }: { onBack: () => void }) {
                     {projects.map((p) => <option key={p.id} value={p.id}>{p.name}{p.address ? ' · ' + p.address : ''}</option>)}
                   </select>
                 </div>
-                <span className="muted">Состав сметы заказа: избранные (★) + отмеченные позиции + общие строки отдельным разделом, с общими настройками и правками заказа.</span>
+                <span className="muted">Состав сметы заказа: избранные (★) + отмеченные в окне выбора позиции (включая материалы вне расчёта проекта — с фактом вручную) + общие строки отдельным разделом.</span>
               </div>
               {preview ? (
                 <>
@@ -580,7 +587,8 @@ export default function DefaultEstimate({ onBack }: { onBack: () => void }) {
   );
 }
 
-/* Выбор позиций сметы по умолчанию для заказа; избранные (★) включены всегда и заблокированы; список по имени. */
+/* Выбор позиций сметы по умолчанию для заказа: иерархия групп, точечное применение,
+   скрытые в базе позиции не показываются (как раньше), избранные (★) заблокированы. */
 export function PositionsPicker({ open, onClose, onAdd, existing, picked, onPick }: {
   open: boolean; onClose: () => void; onAdd?: (rows: EstimateRow[]) => void; existing: string[];
   picked?: string[]; onPick?: (keys: string[]) => void;
@@ -598,6 +606,8 @@ export function PositionsPicker({ open, onClose, onAdd, existing, picked, onPick
       const base = onPick ? Object.fromEntries((picked ?? []).map((k) => [k, true])) : {};
       cfg.favorites.forEach((k) => { base[k] = true; });
       setSel(() => base);
+      setCollapsed({});
+      setQ(''); setSec('all');
     }
   }
   const favSet = useMemo(() => new Set(cfg.favorites), [cfg.favorites]);
@@ -622,27 +632,103 @@ export function PositionsPicker({ open, onClose, onAdd, existing, picked, onPick
       .sort((a, b) => a.name.localeCompare(b.name, 'ru'));
   }, [cfg, q, sec]);
 
-  const groups = [...new Set(rows.map((r) => r.group))];
-  const chosen = rows.filter((r) => sel[r.key]);
+  const groupTree = useMemo(() => {
+    const set = new Set<string>();
+    rows.forEach((r) => {
+      set.add(r.group);
+      const parts = r.group.split(' / ');
+      for (let i = 1; i < parts.length; i++) set.add(parts.slice(0, i).join(' / '));
+    });
+    const all = [...set];
+    const roots = all.filter((g) => !g.includes(' / ')).sort((a, b) => {
+      const ia = DEFAULT_GROUPS.indexOf(a), ib = DEFAULT_GROUPS.indexOf(b);
+      if (ia >= 0 && ib >= 0) return ia - ib;
+      if (ia >= 0) return -1;
+      if (ib >= 0) return 1;
+      return a.localeCompare(b, 'ru');
+    });
+    const childrenOf = (p: string) => all
+      .filter((g) => g.startsWith(p + ' / ') && !g.slice(p.length + 3).includes(' / '))
+      .sort((a, b) => a.localeCompare(b, 'ru'));
+    const rowsOf = (g: string) => rows.filter((r) => r.group === g);
+    return { all, roots, childrenOf, rowsOf };
+  }, [rows]);
+
+  /* Точечное применение: меняются только видимые строки, остальной состав сохраняется. */
+  const applyPick = () => {
+    const next = new Set(picked ?? []);
+    rows.forEach((r) => { if (sel[r.key]) next.add(r.key); else next.delete(r.key); });
+    cfg.favorites.forEach((k) => next.add(k));
+    onPick?.([...next]);
+    onClose();
+  };
+  const applyAdd = () => {
+    const chosen = rows.filter((r) => sel[r.key]);
+    onAdd?.(chosen.map((r) => ({ id: newId(), section: r.section === 'work' ? 'work' : 'mat', name: r.name, unit: r.unit, qty: qty[r.key] ?? 1, price: r.price })));
+    setSel({});
+    onClose();
+  };
+
+  const renderPickGroup = (path: string, depth: number): ReactNode => {
+    const list = groupTree.rowsOf(path);
+    const kids = groupTree.childrenOf(path);
+    const isOpenG = !collapsed[path];
+    return (
+      <div key={path} style={depth ? { marginLeft: depth * 16 } : undefined}>
+        <div className={'de-gh' + (isOpenG ? ' open' : '')} onClick={() => setCollapsed((s) => ({ ...s, [path]: !s[path] }))}>
+          <span className="car">▶</span><b>{path.split(' / ').pop()}</b>
+          {depth > 0 && <span className="muted" style={{ fontSize: 10.5 }}>подгруппа · {path.split(' / ')[0]}</span>}
+          <span className="cnt">{list.length}</span>
+          {list.length > 0 && (
+            <button className="btn mini" onClick={(e) => { e.stopPropagation(); setSel((s) => ({ ...s, ...Object.fromEntries(list.filter((r) => !favSet.has(r.key)).map((r) => [r.key, true])) })); }}>выбрать все</button>
+          )}
+        </div>
+        {isOpenG && list.length > 0 && (
+          <table>
+            <thead><tr><th style={{ width: 34 }}></th><th>Позиция</th><th style={{ width: 64 }}>Ед.</th><th style={{ width: 96 }}>Цена, ₽</th><th style={{ width: 90 }}>Кол-во</th></tr></thead>
+            <tbody>
+              {list.map((r) => {
+                const fav = favSet.has(r.key);
+                return (
+                  <tr key={r.key}>
+                    <td>
+                      <input style={chkBox} type="checkbox" disabled={fav} checked={!!sel[r.key]} title={fav ? 'Избранное: всегда в смете' : undefined}
+                        onChange={(e) => setSel((s) => ({ ...s, [r.key]: e.target.checked }))} />
+                    </td>
+                    <td>{fav && <span className="de-fav" title="Избранное">★ </span>}{r.name}{existing.includes(r.name) && <span className="pill ok" style={{ marginLeft: 6, padding: '1px 7px' }}>уже в заказе</span>}</td>
+                    <td>{r.unit}</td>
+                    <td className="num">{money(r.price)}</td>
+                    <td>{onPick
+                      ? <span className="muted">из проекта</span>
+                      : <NumInput value={qty[r.key] ?? 1} min={0} step={0.5} onCommit={(v) => setQty((s) => ({ ...s, [r.key]: v }))} style={{ width: '100%' }} />}</td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        )}
+        {isOpenG && kids.map((k) => renderPickGroup(k, depth + 1))}
+      </div>
+    );
+  };
+
+  const chosenVisible = rows.filter((r) => sel[r.key]).length;
 
   if (!open) return null;
   return (
     <Dialog
       title={onPick ? 'Состав сметы заказа' : 'Позиции из сметы по умолчанию'}
       sub={onPick
-        ? 'Отметьте строки расчёта проекта: количество и цена подтянутся автоматически. Позиции со ★ — избранные, они в смете всегда. Общие строки добавляются отдельно в своём разделе.'
+        ? 'Отметьте строки: количество и цена подтянутся из проекта; материалы, которых нет в расчёте проекта, добавятся строкой с фактом для ручного ввода. ★ — избранные, всегда в смете. Поиск и фильтр не влияют на применение: скрытые ими выбранные ранее позиции останутся в составе.'
         : 'Отметьте нужные позиции и количества — они добавятся в смету этого заказа.'}
       onClose={onClose}
       footer={<>
-        <span className="muted">Выбрано: {chosen.length}</span>
+        <span className="muted">Выбрано из видимых: {chosenVisible}</span>
         <span style={{ flex: 1 }} />
         <button className="btn" onClick={onClose}>Закрыть</button>
-        <button className="btn pri" disabled={!chosen.length && !onPick} onClick={() => {
-          if (onPick) { onPick(chosen.map((r) => r.key)); onClose(); return; }
-          onAdd?.(chosen.map((r) => ({ id: newId(), section: r.section === 'work' ? 'work' : 'mat', name: r.name, unit: r.unit, qty: qty[r.key] ?? 1, price: r.price })));
-          setSel({});
-          onClose();
-        }}>{onPick ? `Применить состав (${chosen.length})` : `Добавить в заказ (${chosen.length})`}</button>
+        <button className="btn pri" disabled={!onPick && chosenVisible === 0} onClick={() => { if (onPick) applyPick(); else applyAdd(); }}>
+          {onPick ? 'Применить состав' : `Добавить в заказ (${chosenVisible})`}
+        </button>
       </>}
     >
       <div className="de-card">
@@ -654,47 +740,10 @@ export function PositionsPicker({ open, onClose, onAdd, existing, picked, onPick
               <option value="all">Работы и материалы</option><option value="mat">Материалы</option><option value="work">Работы</option>
             </select>
           </div>
-          <button className="btn mini" onClick={() => setCollapsed(Object.fromEntries(groups.map((g) => [g, true])))}>Свернуть все</button>
+          <button className="btn mini" onClick={() => setCollapsed(Object.fromEntries(groupTree.all.map((g) => [g, true])))}>Свернуть все</button>
           <button className="btn mini" onClick={() => setCollapsed({})}>Развернуть все</button>
         </div>
-        <div className="scroll tall">
-          {groups.map((g) => {
-            const list = rows.filter((r) => r.group === g);
-            const isOpenG = !collapsed[g];
-            return (
-              <div key={g}>
-                <div className={'de-gh' + (isOpenG ? ' open' : '')} onClick={() => setCollapsed((s) => ({ ...s, [g]: !s[g] }))}>
-                  <span className="car">▶</span><b>{g}</b><span className="cnt">{list.length}</span>
-                  <button className="btn mini" onClick={(e) => { e.stopPropagation(); setSel((s) => ({ ...s, ...Object.fromEntries(list.filter((r) => !favSet.has(r.key)).map((r) => [r.key, true])) })); }}>выбрать все</button>
-                </div>
-                {isOpenG && (
-                  <table>
-                    <thead><tr><th style={{ width: 34 }}></th><th>Позиция</th><th style={{ width: 64 }}>Ед.</th><th style={{ width: 96 }}>Цена, ₽</th><th style={{ width: 90 }}>Кол-во</th></tr></thead>
-                    <tbody>
-                      {list.map((r) => {
-                        const fav = favSet.has(r.key);
-                        return (
-                          <tr key={r.key}>
-                            <td>
-                              <input style={chkBox} type="checkbox" disabled={fav} checked={!!sel[r.key]} title={fav ? 'Избранное: всегда в смете' : undefined}
-                                onChange={(e) => setSel((s) => ({ ...s, [r.key]: e.target.checked }))} />
-                            </td>
-                            <td>{fav && <span className="de-fav" title="Избранное">★ </span>}{r.name}{existing.includes(r.name) && <span className="pill ok" style={{ marginLeft: 6, padding: '1px 7px' }}>уже в заказе</span>}</td>
-                            <td>{r.unit}</td>
-                            <td className="num">{money(r.price)}</td>
-                            <td>{onPick
-                              ? <span className="muted">из проекта</span>
-                              : <NumInput value={qty[r.key] ?? 1} min={0} step={0.5} onCommit={(v) => setQty((s) => ({ ...s, [r.key]: v }))} style={{ width: '100%' }} />}</td>
-                          </tr>
-                        );
-                      })}
-                    </tbody>
-                  </table>
-                )}
-              </div>
-            );
-          })}
-        </div>
+        <div className="scroll tall">{groupTree.roots.map((g) => renderPickGroup(g, 0))}</div>
       </div>
     </Dialog>
   );
