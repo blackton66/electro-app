@@ -43,7 +43,6 @@ const PAGE_CSS = `
 .de-page .de-card table{table-layout:auto}
 .de-page .de-card th:first-child,.de-page .de-card td:first-child{width:26px}
 .de-page .de-card td input[type=number]{max-width:120px}
-/* Название позиции: прозрачный inline-редакт, рамка только при наведении/фокусе. */
 .de-page .nm-in{width:100%;max-width:none;border:1px solid transparent;background:transparent;border-radius:8px;padding:6px 8px;font:inherit;font-weight:600;color:var(--ink);transition:border-color .15s,background .15s,box-shadow .15s}
 .de-page .nm-in:hover{border-color:var(--line);background:#fff}
 .de-page .nm-in:focus{border-color:var(--bl);background:#fff;box-shadow:0 0 0 3px rgba(31,111,178,.14);outline:none}
@@ -129,13 +128,23 @@ export default function DefaultEstimate({ onBack }: { onBack: () => void }) {
     (showHidden || !p.hidden) &&
     (!favOnly || favSet.has(p.key)) &&
     (!q.trim() || p.name.toLowerCase().includes(q.trim().toLowerCase()) || groupOf(p).toLowerCase().includes(q.trim().toLowerCase())));
+
+  /* Активные пути групп: сама группа + все её предки. Группа живёт, пока в ней
+     есть видимые строки ИЛИ пока жива хотя бы одна её подгруппа (любой вложенности). */
   const groups = useMemo(() => {
-    const present = [...new Set(visible.map(groupOf))];
+    const active = new Set<string>();
+    const addPath = (p: string) => {
+      const parts = p.split(' / ');
+      for (let i = 1; i <= parts.length; i++) active.add(parts.slice(0, i).join(' / '));
+    };
+    visible.forEach((p) => addPath(groupOf(p)));
+    cfg.groupOrder.forEach(addPath);
+    const present = [...active];
     const ordered = DEFAULT_GROUPS.filter((g) => present.includes(g));
     const rest = present.filter((g) => !DEFAULT_GROUPS.includes(g)).sort((a, b) => a.localeCompare(b, 'ru'));
-    return [...ordered, ...rest, ...cfg.groupOrder.filter((g) => !present.includes(g) && !DEFAULT_GROUPS.includes(g))];
+    return [...ordered, ...rest];
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [visible, cfg.groupOrder]);
+  }, [visible, cfg.groupOrder, cfg.groups]);
 
   const move = (key: string, group: string) => { setGroup(key, group); setMsg(`Позиция перенесена в «${group}»`); };
   const reorder = (key: string, targetKey: string) => {
@@ -281,10 +290,13 @@ export default function DefaultEstimate({ onBack }: { onBack: () => void }) {
     </table>
   );
 
-  /* Вложенные группы: путь «Родитель / Подгруппа», рекурсия с отступом. */
+  /* Вложенные группы: рекурсия только по прямым детям, дубли веток исключены. */
   const renderGroup = (path: string, depth: number): ReactNode => {
     const rows = visible.filter((p) => groupOf(p) === path);
-    const children = groups.filter((g) => g.startsWith(path + ' / '));
+    const children = groups.filter((g) => {
+      if (!g.startsWith(path + ' / ')) return false;
+      return !g.slice(path.length + 3).includes(' / ');
+    });
     const open = !collapsed[path];
     return (
       <div key={path} style={depth ? { marginLeft: depth * 18 } : undefined}>
@@ -366,7 +378,7 @@ export default function DefaultEstimate({ onBack }: { onBack: () => void }) {
           <div className="row" style={{ marginTop: 6 }}>
             <button className="btn mini" disabled={!newGroup.trim()} onClick={() => { patch({ groupOrder: [...cfg.groupOrder, newGroup.trim()] }); setNewGroup(''); setMsg(`Группа «${newGroup.trim()}» создана`); }}>Создать</button>
           </div>
-          <div className="muted small" style={{ marginTop: 6 }}>Подгруппы создаются кнопкой ＋ в заголовке группы (например «Автоматика и защита / 1-полюсные»). Переименование группы переименовает и её подгруппы; удаление переносит позиции в родительскую.</div>
+          <div className="muted small" style={{ marginTop: 6 }}>Группа остаётся видимой, пока в ней есть видимые позиции или живые подгруппы; пустая группа без подгрупп скрывается (если не включён показ скрытых).</div>
 
           <h5>Новая позиция каталога</h5>
           <label>Название</label>
