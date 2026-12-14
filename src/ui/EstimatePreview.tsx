@@ -3,9 +3,9 @@ import { buildEstimateHtml, DEFAULT_DOC_OPTIONS, docFileName, docMoney, docTotal
 import { tgMessage, useTelegram, type EstimateLine, type EstimateTotalsView } from '../state/telegram';
 import { SendComposer } from './TelegramDialogs';
 
-/* Inline-стили чекбоксов: бокс слева, подпись справа, независимо от глобального CSS. */
+/* Inline-стили чекбоксов: бокс слева, подпись справа. */
 const chkLabel: React.CSSProperties = { display: 'flex', alignItems: 'center', gap: 8, justifyContent: 'flex-start', textAlign: 'left', cursor: 'pointer', fontSize: 12.5, color: '#2b2620', margin: '4px 0', lineHeight: 1.3 };
-const chkBox: React.CSSProperties = { width: 15, height: 15, flex: '0 0 15px', margin: 0, accentColor: '#c2622c', cursor: 'pointer' };
+const chkBox: React.CSSProperties = { width: 15, height: 15, flex: '0 0 15px', margin: 0, accentColor: '#c2622c', cursor: 'pointer', display: 'inline-block' };
 
 const CSS = `
 .ep-scrim{position:fixed;inset:0;z-index:170;display:grid;place-items:center;padding:14px;background:radial-gradient(900px 520px at 20% 6%,rgba(194,98,44,.3),transparent 62%),radial-gradient(760px 460px at 86% 94%,rgba(12,110,95,.26),transparent 60%),rgba(20,16,12,.66);backdrop-filter:blur(5px);animation:epIn .18s ease}
@@ -29,6 +29,9 @@ const CSS = `
 .ep-side h5:first-child{margin-top:0}
 .ep-side h5::before{content:"";width:7px;height:7px;border-radius:2px;background:linear-gradient(135deg,var(--cu),var(--am))}
 .ep-side label:not(.chk){display:block;font-size:11px;color:var(--mut);margin:8px 0 3px;text-align:left}
+/* Страховка чекбоксов поверх любых глобальных правил. */
+.ep-side label:has(> input[type=checkbox]),.ep-side label.chk{display:flex !important;align-items:center !important;justify-content:flex-start !important;text-align:left !important;gap:8px !important}
+.ep-side label:has(> input[type=checkbox]) > input[type=checkbox],.ep-side label.chk > input[type=checkbox]{width:15px !important;height:15px !important;flex:0 0 15px !important;margin:0 !important;accent-color:#c2622c !important;display:inline-block !important}
 .ep input[type=text],.ep input[type=date],.ep input[type=number],.ep select,.ep textarea{width:100%;box-sizing:border-box;padding:7px 9px;border:1px solid var(--line);border-radius:9px;background:#fff;color:var(--ink);font:inherit;text-align:left}
 .ep textarea{min-height:74px;resize:vertical;line-height:1.4}
 .ep input:focus,.ep select:focus,.ep textarea:focus{outline:none;border-color:var(--bl);box-shadow:0 0 0 3px rgba(31,111,178,.16)}
@@ -232,13 +235,13 @@ export default function EstimatePreview({ open, onClose, project, address, lines
                 </select>
               </div>
             </div>
-            <label style={chkLabel}><input style={chkBox} type="checkbox" checked={o.showKpis} onChange={(e) => set('showKpis', e.target.checked)} /><span>Карточки итогов в шапке</span></label>
-            <label style={chkLabel}><input style={chkBox} type="checkbox" checked={o.groupSections} onChange={(e) => set('groupSections', e.target.checked)} /><span>Разделы «Материалы» и «Работы»</span></label>
-            <label style={chkLabel}><input style={chkBox} type="checkbox" checked={o.showUnitPrice} onChange={(e) => set('showUnitPrice', e.target.checked)} /><span>Показывать цену за единицу</span></label>
-            <label style={chkLabel}><input style={chkBox} type="checkbox" checked={o.showCalcQty} onChange={(e) => set('showCalcQty', e.target.checked)} /><span>Колонка «Расчёт» (объём по плану)</span></label>
-            <label style={chkLabel}><input style={chkBox} type="checkbox" checked={o.showMarkup} onChange={(e) => set('showMarkup', e.target.checked)} /><span>Строка наценки</span></label>
-            <label style={chkLabel}><input style={chkBox} type="checkbox" checked={o.showVat} onChange={(e) => set('showVat', e.target.checked)} /><span>Строка НДС</span></label>
-            <label style={chkLabel}><input style={chkBox} type="checkbox" checked={o.showWorkK} onChange={(e) => set('showWorkK', e.target.checked)} /><span>Пояснение про коэффициент работ</span></label>
+            <label className="chk" style={chkLabel}><input style={chkBox} type="checkbox" checked={o.showKpis} onChange={(e) => set('showKpis', e.target.checked)} /><span>Карточки итогов в шапке</span></label>
+            <label className="chk" style={chkLabel}><input style={chkBox} type="checkbox" checked={o.groupSections} onChange={(e) => set('groupSections', e.target.checked)} /><span>Разделы «Материалы» и «Работы»</span></label>
+            <label className="chk" style={chkLabel}><input style={chkBox} type="checkbox" checked={o.showUnitPrice} onChange={(e) => set('showUnitPrice', e.target.checked)} /><span>Показывать цену за единицу</span></label>
+            <label className="chk" style={chkLabel}><input style={chkBox} type="checkbox" checked={o.showCalcQty} onChange={(e) => set('showCalcQty', e.target.checked)} /><span>Колонка «Расчёт» (объём по плану)</span></label>
+            <label className="chk" style={chkLabel}><input style={chkBox} type="checkbox" checked={o.showMarkup} onChange={(e) => set('showMarkup', e.target.checked)} /><span>Строка наценки</span></label>
+            <label className="chk" style={chkLabel}><input style={chkBox} type="checkbox" checked={o.showVat} onChange={(e) => set('showVat', e.target.checked)} /><span>Строка НДС</span></label>
+            <label className="chk" style={chkLabel}><input style={chkBox} type="checkbox" checked={o.showWorkK} onChange={(e) => set('showWorkK', e.target.checked)} /><span>Пояснение про коэффициент работ</span></label>
 
             <h5>Тексты</h5>
             <label>Вступление</label>

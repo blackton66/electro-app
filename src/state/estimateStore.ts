@@ -1,6 +1,6 @@
 import { create } from 'zustand';
 import type { Estimate, EstimateRow } from '../model/types';
-import { DEFAULT_MATERIAL_PRICES, DEFAULT_WORK_PRICES, MATERIAL_CATALOG, WORK_CATALOG, type Effective, type Src } from '../calc/prices';
+import { DEFAULT_MATERIAL_PRICES, DEFAULT_WORK_PRICES, MATERIAL_CATALOG, WORK_CATALOG, type Effective, type ExtraWork, type Src } from '../calc/prices';
 
 export interface EstimateConfig {
   prices: Record<string, number>;
@@ -10,6 +10,7 @@ export interface EstimateConfig {
   hidden: string[];
   custom: EstimateRow[];
   extraMaterials: string[];
+  extraWorks: ExtraWork[];
   renames: Record<string, string>;
   markupPercent: number;
   laborK: number;
@@ -23,7 +24,7 @@ export interface EstimateConfig {
 }
 
 export const DEFAULT_ESTIMATE_CONFIG: EstimateConfig = {
-  prices: {}, workPrices: {}, buy: {}, workBuy: {}, hidden: [], custom: [], extraMaterials: [], renames: {},
+  prices: {}, workPrices: {}, buy: {}, workBuy: {}, hidden: [], custom: [], extraMaterials: [], extraWorks: [], renames: {},
   markupPercent: 0, laborK: 1, vatPercent: 0, roundQty: 0,
   groups: {}, groupOrder: [], posOrder: [], source: '', updatedAt: 0,
 };
@@ -43,6 +44,7 @@ function load(): EstimateConfig {
       hidden: [...(raw.hidden ?? [])],
       custom: [...(raw.custom ?? [])],
       extraMaterials: [...(raw.extraMaterials ?? [])],
+      extraWorks: Array.isArray(raw.extraWorks) ? raw.extraWorks.map((w) => ({ ...w })) : [],
       renames: { ...(raw.renames ?? {}) },
       groups: { ...(raw.groups ?? {}) },
       groupOrder: [...(raw.groupOrder ?? [])],
@@ -62,6 +64,8 @@ interface CfgState {
   setRename: (key: string, name: string | null) => void;
   addMaterial: (name: string) => void;
   removeMaterial: (name: string) => void;
+  addWork: (w: ExtraWork) => void;
+  removeWork: (code: string) => void;
   addCustom: (r: EstimateRow) => void;
   patchCustom: (id: string, p: Partial<EstimateRow>) => void;
   removeCustom: (id: string) => void;
@@ -109,6 +113,23 @@ export const useEstimateConfig = create<CfgState>((set, get) => ({
     const renames = { ...c.renames }; delete renames['m:' + name];
     get().patch({ extraMaterials: c.extraMaterials.filter((x) => x !== name), prices, buy, groups, renames, hidden: c.hidden.filter((k) => k !== 'm:' + name) });
   },
+  addWork: (w) => {
+    const code = w.code.trim();
+    if (!code) return;
+    const c = get().cfg;
+    if (WORK_CATALOG.some((x) => x.code === code) || c.extraWorks.some((x) => x.code === code)) return;
+    const workPrices = { ...c.workPrices };
+    if (workPrices[code] === undefined) workPrices[code] = w.price;
+    get().patch({ extraWorks: [...c.extraWorks, { ...w, code }], workPrices });
+  },
+  removeWork: (code) => {
+    const c = get().cfg;
+    const workPrices = { ...c.workPrices }; delete workPrices[code];
+    const workBuy = { ...c.workBuy }; delete workBuy[code];
+    const groups = { ...c.groups }; delete groups['w:' + code];
+    const renames = { ...c.renames }; delete renames['w:' + code];
+    get().patch({ extraWorks: c.extraWorks.filter((x) => x.code !== code), workPrices, workBuy, groups, renames, hidden: c.hidden.filter((k) => k !== 'w:' + code) });
+  },
   addCustom: (r) => get().patch({ custom: [...get().cfg.custom, r] }),
   patchCustom: (id, p) => get().patch({ custom: get().cfg.custom.map((r) => (r.id === id ? { ...r, ...p } : r)) }),
   removeCustom: (id) => get().patch({ custom: get().cfg.custom.filter((r) => r.id !== id), hidden: get().cfg.hidden.filter((k) => k !== 'c:' + id) }),
@@ -133,7 +154,7 @@ export const useEstimateConfig = create<CfgState>((set, get) => ({
     get().patch({ groups, groupOrder: c.groupOrder.filter((g) => g !== name) });
   },
   setPosOrder: (keys) => get().patch({ posOrder: keys }),
-  replace: (c) => { const n = { ...DEFAULT_ESTIMATE_CONFIG, ...c, renames: { ...(c.renames ?? {}) }, groups: { ...(c.groups ?? {}) } }; persist(n); set({ cfg: n }); },
+  replace: (c) => { const n = { ...DEFAULT_ESTIMATE_CONFIG, ...c, renames: { ...(c.renames ?? {}) }, groups: { ...(c.groups ?? {}) }, extraWorks: [...(c.extraWorks ?? [])] }; persist(n); set({ cfg: n }); },
   resetAll: () => { persist(DEFAULT_ESTIMATE_CONFIG); set({ cfg: { ...DEFAULT_ESTIMATE_CONFIG } }); },
   resetCoefs: () => get().patch({ markupPercent: 0, laborK: 1, vatPercent: 0, roundQty: 0 }),
 }));
@@ -141,7 +162,9 @@ export const useEstimateConfig = create<CfgState>((set, get) => ({
 export function materialCatalog(cfg: EstimateConfig): string[] {
   return [...MATERIAL_CATALOG, ...cfg.extraMaterials.filter((n) => !MATERIAL_CATALOG.includes(n))];
 }
-export function workCatalog() { return WORK_CATALOG; }
+export function workCatalog(cfg: EstimateConfig): { code: string; name: string; unit: string; price: number }[] {
+  return [...WORK_CATALOG, ...cfg.extraWorks.map((w) => ({ code: w.code, name: w.name, unit: w.unit, price: cfg.workPrices[w.code] ?? w.price }))];
+}
 
 export function resolveEstimate(local: Estimate | undefined, cfg: EstimateConfig): Effective {
   const L = local ?? {};
@@ -171,6 +194,7 @@ export function resolveEstimate(local: Estimate | undefined, cfg: EstimateConfig
     prices, workPrices, buy, workBuy, hidden, renames,
     globalCustom: cfg.custom ?? [], localCustom: L.custom ?? [],
     markupPercent: mk.v, laborK: lk.v, vatPercent: vt.v, roundQty: rq.v,
+    extraWorks: [...(cfg.extraWorks ?? [])],
     priceSrc, workPriceSrc, buySrc, workBuySrc,
     coefSrc: { markup: mk.s, labor: lk.s, vat: vt.s, round: rq.s },
   };

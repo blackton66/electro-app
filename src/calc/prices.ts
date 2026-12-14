@@ -4,6 +4,8 @@ import { buildMaterials } from './materials';
 import type { CircuitCalc } from './electric';
 
 export interface WorkRow { code: string; name: string; unit: string; qty: number; }
+/* Пользовательская позиция каталога работ (создаётся в «Смете по умолчанию»). */
+export interface ExtraWork { code: string; name: string; unit: string; price: number; }
 export interface Counters {
   holes: number; sock: number; weak: number; swm: number; lights: number; bras: number;
   boxes: number; welds: number; planM: number; dropM: number; chaseM: number; lines: number; frames: number;
@@ -71,7 +73,7 @@ export const cableSec = (cable: string): number => {
   return Number(tail.replace(',', '.')) || 0;
 };
 
-export function buildWorks(data: PlanData, calcs: CircuitCalc[]): WorkRow[] {
+export function buildWorks(data: PlanData, calcs: CircuitCalc[], extra: ExtraWork[] = []): WorkRow[] {
   const c = countAll(data, calcs);
   let mWeak = 0, m25 = 0, m4 = 0, m6 = 0;
   calcs.forEach((cc) => {
@@ -89,7 +91,10 @@ export function buildWorks(data: PlanData, calcs: CircuitCalc[]): WorkRow[] {
     'W-POD': c.holes, 'W-SOCK': c.sock, 'W-SW': c.swm, 'W-WEAK': c.weak,
     'W-LIGHT': c.lights, 'W-BRA': c.bras, 'W-PANEL': 1, 'W-LINE': c.lines,
   };
-  return WORK_CATALOG.map((w) => ({ code: w.code, name: w.name, unit: w.unit, qty: q[w.code] ?? 0 }));
+  const base = WORK_CATALOG.map((w) => ({ code: w.code, name: w.name, unit: w.unit, qty: q[w.code] ?? 0 }));
+  /* Пользовательские работы: объём по плану не считается, количество задаётся в заказе. */
+  extra.forEach((w) => base.push({ code: w.code, name: w.name, unit: w.unit, qty: 0 }));
+  return base;
 }
 
 const RCDS = [16, 25, 40, 63, 80];
@@ -136,6 +141,7 @@ export interface Effective {
   hidden: string[]; globalCustom: EstimateRow[]; localCustom: EstimateRow[];
   renames: Record<string, string>;
   markupPercent: number; laborK: number; vatPercent: number; roundQty: number;
+  extraWorks: ExtraWork[];
   priceSrc: Record<string, Src>; workPriceSrc: Record<string, Src>;
   buySrc: Record<string, Src>; workBuySrc: Record<string, Src>;
   coefSrc: { markup: Src; labor: Src; vat: Src; round: Src };
@@ -163,7 +169,7 @@ export function buildEstimate(data: PlanData, calcs: CircuitCalc[], eff: Effecti
       priceSrc: eff.priceSrc[m.name] ?? 'default', qtySrc: ov === undefined ? 'calc' : (eff.buySrc[m.name] ?? 'global'), custom: false, globalRow: false, renamed: !!eff.renames[key],
     });
   }
-  for (const w of buildWorks(data, calcs)) {
+  for (const w of buildWorks(data, calcs, eff.extraWorks)) {
     const key = 'w:' + w.code;
     if (eff.hidden.includes(key)) continue;
     const ov = eff.workBuy[w.code];

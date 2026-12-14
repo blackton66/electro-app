@@ -1,9 +1,9 @@
 import { useMemo, useState } from 'react';
 import type { EstimateRow } from '../model/types';
-import { DEFAULT_MATERIAL_PRICES, ESTIMATE_TEMPLATES, WORK_CATALOG, composeEstimate } from '../calc/prices';
+import { DEFAULT_MATERIAL_PRICES, ESTIMATE_TEMPLATES, composeEstimate } from '../calc/prices';
 import { calcAll } from '../calc/electric';
 import { newId } from '../model/helpers';
-import { materialCatalog, resolveEstimate, useEstimateConfig } from '../state/estimateStore';
+import { materialCatalog, resolveEstimate, useEstimateConfig, workCatalog } from '../state/estimateStore';
 import { useTelegram } from '../state/telegram';
 import { useAppStore } from '../state/store';
 import { classifyItem, DEFAULT_GROUPS } from '../calc/excelImport';
@@ -14,9 +14,9 @@ import NumInput from '../ui/NumInput';
 type Tab = 'mat' | 'work' | 'custom' | 'preview';
 interface Pos { key: string; section: 'mat' | 'work' | 'custom'; name: string; base: string; unit: string; def: number; price: number; hidden: boolean; extra: boolean; rowId?: string; qty?: number; }
 
-/* Inline-стили чекбоксов: не зависят от глобальных правил и порядка CSS. */
+/* Inline-стили чекбоксов: бокс слева, подпись справа, независимо от глобального CSS. */
 const chkLabel: React.CSSProperties = { display: 'flex', alignItems: 'center', gap: 8, justifyContent: 'flex-start', textAlign: 'left', cursor: 'pointer', fontSize: 12.5, color: '#2b2620', margin: '6px 0 3px', lineHeight: 1.3 };
-const chkBox: React.CSSProperties = { width: 15, height: 15, flex: '0 0 15px', margin: 0, accentColor: '#c2622c', cursor: 'pointer' };
+const chkBox: React.CSSProperties = { width: 15, height: 15, flex: '0 0 15px', margin: 0, accentColor: '#c2622c', cursor: 'pointer', display: 'inline-block' };
 
 const PAGE_CSS = `
 .de-page{position:fixed;inset:0;z-index:120;display:flex;flex-direction:column;background:
@@ -33,11 +33,17 @@ const PAGE_CSS = `
 .de-side h5{margin:12px 0 6px;font-size:10.5px;letter-spacing:1px;text-transform:uppercase;color:#c2622c}
 .de-side h5:first-child{margin-top:0}
 .de-side label{display:block;font-size:11.5px;color:#6f6455;margin:8px 0 3px;text-align:left}
+/* Страховка чекбоксов: бокс и подпись в одну строку слева, поверх любых глобальных правил. */
+.de-side label:has(> input[type=checkbox]),.de-side label.chk,
+.de-page label:has(> input[type=checkbox]),.de-page label.chk{
+  display:flex !important;align-items:center !important;justify-content:flex-start !important;text-align:left !important;gap:8px !important}
+.de-side label:has(> input[type=checkbox]) > input[type=checkbox],.de-side label.chk > input[type=checkbox],
+.de-page label:has(> input[type=checkbox]) > input[type=checkbox],.de-page label.chk > input[type=checkbox]{
+  width:15px !important;height:15px !important;flex:0 0 15px !important;margin:0 !important;accent-color:#c2622c !important;display:inline-block !important}
 .de-tabs{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:12px}
 .de-tab{padding:7px 13px;border-radius:9px;border:1px solid #e3dacb;background:#fffdf8;cursor:pointer;font-weight:600;font-size:12.5px;color:#6f6455}
 .de-tab.on{background:linear-gradient(135deg,#c2622c,#e08a3c);color:#fff;border-color:transparent;box-shadow:0 5px 16px rgba(194,98,44,.3)}
 .de-status{padding:7px 14px;border-top:1px solid #e3dacb;background:#fffdf8;font-size:11.5px;color:#6f6455}
-/* Полная страница: списки и таблицы во всю высоту, без внутренних обрезок. */
 .de-page .de-main .scroll,.de-page .de-main .scroll.tall{max-height:none;overflow:visible}
 .de-page .de-card td input[type=text]{max-width:560px}
 .de-page .de-card td input[type=number]{max-width:120px}
@@ -55,6 +61,8 @@ export default function DefaultEstimate({ onBack }: { onBack: () => void }) {
   const toggleHidden = useEstimateConfig((s) => s.toggleHidden);
   const addMaterial = useEstimateConfig((s) => s.addMaterial);
   const removeMaterial = useEstimateConfig((s) => s.removeMaterial);
+  const addWork = useEstimateConfig((s) => s.addWork);
+  const removeWork = useEstimateConfig((s) => s.removeWork);
   const addCustom = useEstimateConfig((s) => s.addCustom);
   const patchCustom = useEstimateConfig((s) => s.patchCustom);
   const removeCustom = useEstimateConfig((s) => s.removeCustom);
@@ -74,7 +82,10 @@ export default function DefaultEstimate({ onBack }: { onBack: () => void }) {
   const [grouped, setGrouped] = useState(true);
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
   const [newGroup, setNewGroup] = useState('');
-  const [newPos, setNewPos] = useState('');
+  const [newName, setNewName] = useState('');
+  const [newSec, setNewSec] = useState<'mat' | 'work'>('work');
+  const [newUnit, setNewUnit] = useState('шт');
+  const [newPrice, setNewPrice] = useState(0);
   const [tpl, setTpl] = useState(ESTIMATE_TEMPLATES[0].id);
   const [dragKey, setDragKey] = useState<string | null>(null);
   const [overGroup, setOverGroup] = useState<string | null>(null);
@@ -92,9 +103,10 @@ export default function DefaultEstimate({ onBack }: { onBack: () => void }) {
       def: DEFAULT_MATERIAL_PRICES[n] ?? 0, price: cfg.prices[n] ?? DEFAULT_MATERIAL_PRICES[n] ?? 0,
       hidden: cfg.hidden.includes('m:' + n), extra: cfg.extraMaterials.includes(n),
     }));
-    const works: Pos[] = WORK_CATALOG.map((w) => ({
+    const works: Pos[] = workCatalog(cfg).map((w) => ({
       key: 'w:' + w.code, section: 'work', name: cfg.renames['w:' + w.code] ?? w.name, base: w.name, unit: w.unit,
-      def: w.price, price: cfg.workPrices[w.code] ?? w.price, hidden: cfg.hidden.includes('w:' + w.code), extra: false,
+      def: w.price, price: cfg.workPrices[w.code] ?? w.price, hidden: cfg.hidden.includes('w:' + w.code),
+      extra: cfg.extraWorks.some((x) => x.code === w.code),
     }));
     const customs: Pos[] = cfg.custom.map((r) => ({
       key: 'c:' + r.id, section: 'custom', name: r.name, base: r.name, unit: r.unit, def: r.price, price: r.price,
@@ -134,6 +146,20 @@ export default function DefaultEstimate({ onBack }: { onBack: () => void }) {
     positions.forEach((p) => { map[p.key] = classifyItem(p.base, p.section); });
     setGroups(map);
     setMsg('Позиции разложены по группам по типу');
+  };
+  const createPos = () => {
+    const name = newName.trim();
+    if (!name) { setMsg('Укажите название позиции'); return; }
+    if (newSec === 'mat') {
+      addMaterial(name);
+      if (newPrice > 0) setPrice(name, newPrice);
+      setMsg(`Материал «${name}» добавлен в каталог (группа: ${classifyItem(name, 'mat')})`);
+    } else {
+      const code = 'WX-' + name.toLowerCase().replace(/[^a-zа-я0-9]+/gi, '-').replace(/^-|-$/g, '').slice(0, 24) + '-' + Date.now().toString(36).slice(-4);
+      addWork({ code, name, unit: newUnit.trim() || 'шт', price: Number(newPrice) || 0 });
+      setMsg(`Работа «${name}» добавлена в каталог работ (группа: ${classifyItem(name, 'work')}); количество задаётся в заказе`);
+    }
+    setNewName(''); setNewPrice(0);
   };
 
   const exportCfg = () => {
@@ -181,15 +207,18 @@ export default function DefaultEstimate({ onBack }: { onBack: () => void }) {
       </thead>
       <tbody>
         {rows.map((p) => (
-          <tr key={p.key} draggable
+          <tr key={p.key}
             className={(dragKey === p.key ? 'drag' : '') + (overRow === p.key ? ' over' : '')}
-            onDragStart={(e) => { setDragKey(p.key); e.dataTransfer.setData('text/plain', p.key); e.dataTransfer.effectAllowed = 'move'; }}
-            onDragEnd={() => { setDragKey(null); setOverRow(null); setOverGroup(null); }}
             onDragOver={(e) => { e.preventDefault(); setOverRow(p.key); }}
             onDragLeave={() => setOverRow((v) => (v === p.key ? null : v))}
             onDrop={(e) => { e.preventDefault(); if (dragKey) reorder(dragKey, p.key); setDragKey(null); setOverRow(null); }}
           >
-            <td><span className="grip">⠿</span></td>
+            {/* Перетаскивание только за ручку: выделение текста в полях не срывается в drag. */}
+            <td>
+              <span className="grip" title="Тяните, чтобы изменить порядок/группу" draggable
+                onDragStart={(e) => { setDragKey(p.key); e.dataTransfer.setData('text/plain', p.key); e.dataTransfer.effectAllowed = 'move'; }}
+                onDragEnd={() => { setDragKey(null); setOverRow(null); setOverGroup(null); }}>⠿</span>
+            </td>
             <td>
               <input type="text" title={p.name} value={p.name} onChange={(e) => {
                 if (p.section === 'custom' && p.rowId) patchCustom(p.rowId, { name: e.target.value });
@@ -202,7 +231,7 @@ export default function DefaultEstimate({ onBack }: { onBack: () => void }) {
               : p.unit}</td>
             <td className="num">{p.def ? money(p.def) : '—'}</td>
             <td>
-              <NumInput value={p.price} step={0.01} title="Цена по умолчанию; пусто во время ввода — нормально" onCommit={(v) => commitPrice(p, v)} style={{ width: '100%' }} />
+              <NumInput value={p.price} step={0.01} title="Цена по умолчанию; при стирании поле остаётся пустым" onCommit={(v) => commitPrice(p, v)} style={{ width: '100%' }} />
             </td>
             <td><button className={p.hidden ? 'btn mini dgr' : 'btn mini te'} onClick={() => toggleHidden(p.key)}>{p.hidden ? 'скрыта' : 'в смете'}</button></td>
             <td>
@@ -216,7 +245,11 @@ export default function DefaultEstimate({ onBack }: { onBack: () => void }) {
                   if (p.section === 'mat') setPrice(p.base, null);
                   else if (p.section === 'work') setWorkPrice(p.key.slice(2), null);
                 }}>↺</button>
-                {p.extra && <button className="btn mini dgr" onClick={() => { if (p.section === 'custom' && p.rowId) removeCustom(p.rowId); else removeMaterial(p.base); }}>×</button>}
+                {p.extra && <button className="btn mini dgr" title="Удалить позицию из каталога" onClick={() => {
+                  if (p.section === 'custom' && p.rowId) removeCustom(p.rowId);
+                  else if (p.section === 'work') removeWork(p.key.slice(2));
+                  else removeMaterial(p.base);
+                }}>×</button>}
               </div>
             </td>
           </tr>
@@ -257,8 +290,8 @@ export default function DefaultEstimate({ onBack }: { onBack: () => void }) {
 
           <h5>Поиск и вид</h5>
           <input type="text" value={q} placeholder="Поиск по названию / группе" onChange={(e) => setQ(e.target.value)} />
-          <label style={chkLabel}><input style={chkBox} type="checkbox" checked={showHidden} onChange={(e) => setShowHidden(e.target.checked)} /><span>показывать скрытые позиции</span></label>
-          <label style={chkLabel}><input style={chkBox} type="checkbox" checked={grouped} onChange={(e) => setGrouped(e.target.checked)} /><span>группировать по типу</span></label>
+          <label className="chk" style={chkLabel}><input style={chkBox} type="checkbox" checked={showHidden} onChange={(e) => setShowHidden(e.target.checked)} /><span>показывать скрытые позиции</span></label>
+          <label className="chk" style={chkLabel}><input style={chkBox} type="checkbox" checked={grouped} onChange={(e) => setGrouped(e.target.checked)} /><span>группировать по типу</span></label>
           <div className="row" style={{ marginTop: 8 }}>
             <button className="btn mini" onClick={() => setCollapsed(Object.fromEntries(groups.map((g) => [g, true])))}>Свернуть все</button>
             <button className="btn mini" onClick={() => setCollapsed({})}>Развернуть все</button>
@@ -268,15 +301,31 @@ export default function DefaultEstimate({ onBack }: { onBack: () => void }) {
           <h5>Группы</h5>
           <input type="text" value={newGroup} placeholder="Новая группа…" onChange={(e) => setNewGroup(e.target.value)} />
           <div className="row" style={{ marginTop: 6 }}>
-            <button className="btn mini" disabled={!newGroup.trim()} onClick={() => { patch({ groupOrder: [...cfg.groupOrder, newGroup.trim()] }); setNewGroup(''); setMsg('Группа создана — перетащите в неё позиции'); }}>Создать</button>
+            <button className="btn mini" disabled={!newGroup.trim()} onClick={() => { patch({ groupOrder: [...cfg.groupOrder, newGroup.trim()] }); setNewGroup(''); setMsg(`Группа «${newGroup.trim()}» создана — перетащите в неё позиции за ⠿ или выберите группу в строке`); }}>Создать</button>
           </div>
 
-          <h5>Позиции и шаблоны</h5>
-          <input type="text" value={newPos} placeholder="Своя позиция каталога…" onChange={(e) => setNewPos(e.target.value)} />
+          <h5>Новая позиция каталога</h5>
+          <label>Название</label>
+          <input type="text" value={newName} placeholder="Монтаж проходного выключателя" onChange={(e) => setNewName(e.target.value)} />
           <div className="row" style={{ marginTop: 6 }}>
-            <button className="btn mini" disabled={!newPos.trim()} onClick={() => { addMaterial(newPos); setNewPos(''); setMsg('Позиция добавлена в каталог'); }}>Добавить в каталог</button>
+            <select value={newSec} onChange={(e) => setNewSec(e.target.value as 'mat' | 'work')} style={{ width: 130 }}>
+              <option value="work">Работа</option>
+              <option value="mat">Материал</option>
+            </select>
+            <input type="text" value={newUnit} title="Единица измерения" onChange={(e) => setNewUnit(e.target.value)} style={{ width: 70 }} />
           </div>
-          <select value={tpl} onChange={(e) => setTpl(e.target.value)} style={{ marginTop: 8 }}>
+          <label>Цена по умолчанию, ₽</label>
+          <NumInput value={newPrice} min={0} step={1} onCommit={(v) => setNewPrice(v)} style={{ width: '100%' }} />
+          <div className="row" style={{ marginTop: 6 }}>
+            <button className="btn mini te" disabled={!newName.trim()} onClick={createPos}>Добавить позицию</button>
+          </div>
+          <div className="muted small" style={{ marginTop: 6 }}>
+            Работа встаёт в каталог работ (вкладка «Работы»), материал — в каталог материалов; группа присваивается по типу автоматически,
+            изменить можно перетаскиванием за ⠿ или селектом «Группа». Количество работ задаётся в конкретном заказе.
+          </div>
+
+          <h5>Шаблоны строк</h5>
+          <select value={tpl} onChange={(e) => setTpl(e.target.value)}>
             {ESTIMATE_TEMPLATES.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
           </select>
           <div className="row" style={{ marginTop: 6 }}>
@@ -287,8 +336,8 @@ export default function DefaultEstimate({ onBack }: { onBack: () => void }) {
             }}>Добавить шаблон</button>
           </div>
           <div className="row" style={{ marginTop: 6 }}>
-            <button className="btn mini" onClick={() => addCustom({ id: newId(), section: 'mat', name: 'Материал (общий)', unit: 'шт', qty: 1, price: 0 })}>+ материал</button>
-            <button className="btn mini" onClick={() => addCustom({ id: newId(), section: 'work', name: 'Работа (общая)', unit: 'шт', qty: 1, price: 0 })}>+ работа</button>
+            <button className="btn mini" onClick={() => addCustom({ id: newId(), section: 'mat', name: 'Материал (общий)', unit: 'шт', qty: 1, price: 0 })}>+ строка материала</button>
+            <button className="btn mini" onClick={() => addCustom({ id: newId(), section: 'work', name: 'Работа (общая)', unit: 'шт', qty: 1, price: 0 })}>+ строка работы</button>
           </div>
         </div>
 
@@ -304,7 +353,7 @@ export default function DefaultEstimate({ onBack }: { onBack: () => void }) {
           {(tab === 'mat' || tab === 'work' || tab === 'custom') && (
             <div className="de-card">
               <h4>{tab === 'mat' ? 'Материалы' : tab === 'work' ? 'Работы' : 'Общие строки'} по умолчанию<span className="n">{visible.length}</span></h4>
-              <div className="muted" style={{ marginBottom: 8 }}>Перетащите строку на заголовок группы — сменится группа; на другую строку — порядок и группа. Скрытые позиции не попадают в заказы.</div>
+              <div className="muted" style={{ marginBottom: 8 }}>Тяните строку за ⠿ на заголовок группы (сменится группа) или на другую строку (порядок и группа). Поля ввода работают как обычно: текст выделяется мышью.</div>
               {!grouped && <div className="scroll tall">{renderTable(visible)}</div>}
               {grouped && (
                 <div className="scroll tall">
@@ -384,7 +433,7 @@ export default function DefaultEstimate({ onBack }: { onBack: () => void }) {
       </div>
 
       <div className="de-status">
-        Общих цен: {Object.keys(cfg.prices).length} материалов · {Object.keys(cfg.workPrices).length} работ · переименований {Object.keys(cfg.renames).length} · скрыто {cfg.hidden.length} · групп {Object.keys(cfg.groups).length} · наценка {cfg.markupPercent}% · работы ×{cfg.laborK.toFixed(2)} · НДС {cfg.vatPercent}%
+        Общих цен: {Object.keys(cfg.prices).length} материалов · {Object.keys(cfg.workPrices).length} работ · переименований {Object.keys(cfg.renames).length} · скрыто {cfg.hidden.length} · групп {Object.keys(cfg.groups).length} · своих работ {cfg.extraWorks.length} · наценка {cfg.markupPercent}% · работы ×{cfg.laborK.toFixed(2)} · НДС {cfg.vatPercent}%
       </div>
 
       <ExcelImport open={xl} onClose={() => setXl(false)} matLines={slim('mat')} workLines={slim('work')} />
@@ -411,15 +460,18 @@ export function PositionsPicker({ open, onClose, onAdd, existing, picked, onPick
   const [sel, setSel] = useState<Record<string, boolean>>({});
   const [qty, setQty] = useState<Record<string, number>>({});
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
-
-  useEffectOnce(open, onPick, picked, setSel);
+  const [prevOpen, setPrevOpen] = useState(false);
+  if (open !== prevOpen) {
+    setPrevOpen(open);
+    if (open) setSel(() => (onPick ? Object.fromEntries((picked ?? []).map((k) => [k, true])) : {}));
+  }
 
   const rows = useMemo(() => {
     const mats = materialCatalog(cfg).filter((n) => !cfg.hidden.includes('m:' + n)).map((n) => ({
       key: 'm:' + n, section: 'mat' as const, name: cfg.renames['m:' + n] ?? n, unit: /кабель|провод|гофр|витая|utp/i.test(n) ? 'м' : 'шт',
       price: cfg.prices[n] ?? DEFAULT_MATERIAL_PRICES[n] ?? 0, group: cfg.groups['m:' + n] ?? classifyItem(n, 'mat'),
     }));
-    const works = WORK_CATALOG.filter((w) => !cfg.hidden.includes('w:' + w.code)).map((w) => ({
+    const works = workCatalog(cfg).filter((w) => !cfg.hidden.includes('w:' + w.code)).map((w) => ({
       key: 'w:' + w.code, section: 'work' as const, name: cfg.renames['w:' + w.code] ?? w.name, unit: w.unit,
       price: cfg.workPrices[w.code] ?? w.price, group: cfg.groups['w:' + w.code] ?? classifyItem(w.name, 'work'),
     }));
@@ -501,13 +553,4 @@ export function PositionsPicker({ open, onClose, onAdd, existing, picked, onPick
       </div>
     </Dialog>
   );
-}
-
-/* Инициализация отметок при открытии (без лишних эффектов). */
-function useEffectOnce(open: boolean, onPick: ((k: string[]) => void) | undefined, picked: string[] | undefined, setSel: (fn: (s: Record<string, boolean>) => Record<string, boolean>) => void) {
-  const [prev, setPrev] = useState(false);
-  if (open !== prev) {
-    setPrev(open);
-    if (open) setSel(() => (onPick ? Object.fromEntries((picked ?? []).map((k) => [k, true])) : {}));
-  }
 }
