@@ -53,7 +53,9 @@ export const DEFAULT_DOC_OPTIONS: EstimateDocOptions = {
     'Сроки выполнения работ согласовываются после осмотра объекта и закупки материалов.',
     'Стоимость материалов указана по закупочным ценам на дату сметы; изменение цен согласовывается с заказчиком.',
     'Гарантия на выполненные работы — 12 месяцев.',
-    'Оплата: аванс на материалы, остаток — по факту приёмки работ.',
+    'Оплата:',
+    '- Аванс на материалы 100% или закупка силами заказчика.',
+    '- Аванс на работу 50%, остаток — по факту приёмки работ.',
     'Скрытые работы (штробление, прокладка кабеля) принимаются до отделки.',
   ].join(NL),
   signer: '',
@@ -85,6 +87,24 @@ const esc = (s: string) => String(s ?? '')
   .split('<').join('&lt;')
   .split('>').join('&gt;')
   .split('"').join('&quot;');
+
+/* Лёгкая разметка: **жирный**, *курсив*, _подчёркнутый_, # заголовок, ## подзаголовок. */
+const rich = (s: string) => esc(s)
+  .replace(/\*\*([^*]+)\*\*/g, '<b>$1</b>')
+  .replace(/\*([^*]+)\*/g, '<i>$1</i>')
+  .replace(/_([^_]+)_/g, '<u>$1</u>');
+const richBlock = (s: string) => {
+  const t = clean(s);
+  if (t.indexOf('## ') === 0) return '<span class="rl-h2">' + rich(t.slice(3)) + '</span>';
+  if (t.indexOf('# ') === 0) return '<span class="rl-h">' + rich(t.slice(2)) + '</span>';
+  return rich(t);
+};
+/* Для Telegram/plain: разметка снимается, текст остаётся читаемым. */
+export const richToPlain = (s: string) => clean(s)
+  .replace(/^#{1,2}\s+/gm, '')
+  .replace(/\*\*([^*]+)\*\*/g, '$1')
+  .replace(/\*([^*]+)\*/g, '$1')
+  .replace(/_([^_]+)_/g, '$1');
 
 const nf = new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 2 });
 export const docMoney = (n: number) => nf.format(Math.round((Number(n) || 0) * 100) / 100);
@@ -146,7 +166,6 @@ const sectionOf = (s: string): Sec => {
   return 'other';
 };
 
-/* Строка документа: количество всегда берётся из факта (qty); план (calcQty) — опциональная колонка. */
 function rowsHtml(list: (EstimateLine & { calcQty?: number })[], o: EstimateDocOptions) {
   const cols = 5 + (o.showUnitPrice ? 1 : 0) + (o.showCalcQty ? 1 : 0);
   if (!list.length) return '<tr><td class="empty" colspan="' + cols + '">Позиции не выбраны</td></tr>';
@@ -155,7 +174,7 @@ function rowsHtml(list: (EstimateLine & { calcQty?: number })[], o: EstimateDocO
     '<td class="nm" data-l="Наименование">' + esc(l.name) + '</td>',
     '<td class="u" data-l="Ед.">' + esc(l.unit) + '</td>',
     o.showCalcQty ? '<td class="n dim" data-l="Расчёт (план)">' + docMoney(l.calcQty ?? l.qty) + '</td>' : '',
-    '<td class="n" data-l="Кол-во">' + docMoney(l.qty) + '</td>',
+    '<td class="n" data-l="Кол-во (факт)" data-u="' + esc(l.unit) + '">' + docMoney(l.qty) + '</td>',
     o.showUnitPrice ? '<td class="n" data-l="Цена">' + docMoney(l.price) + '</td>' : '',
     '<td class="n sum" data-l="Сумма">' + docMoney(l.sum) + '</td>',
   ].join('')).map((r) => '<tr>' + r + '</tr>').join('');
@@ -168,7 +187,7 @@ function tableHtml(title: string, list: (EstimateLine & { calcQty?: number })[],
     '<th class="nm" scope="col">Наименование</th>',
     '<th class="u" scope="col">Ед.</th>',
     o.showCalcQty ? '<th class="n" scope="col">Расчёт (план)</th>' : '',
-    '<th class="n" scope="col">Кол-во</th>',
+    '<th class="n" scope="col">Кол-во (факт)</th>',
     o.showUnitPrice ? '<th class="n" scope="col">Цена, ₽</th>' : '',
     '<th class="n" scope="col">Сумма, ₽</th>',
   ].join('');
@@ -177,6 +196,20 @@ function tableHtml(title: string, list: (EstimateLine & { calcQty?: number })[],
     + '<div class="sec-h"><span class="chip">' + esc(chipLabel) + '</span><h2>' + esc(title) + '</h2><span class="sec-sum">' + rub(subtotal) + '</span></div>'
     + '<table class="tbl"><thead><tr>' + head + '</tr></thead><tbody>' + rowsHtml(list, o) + '</tbody>'
     + '<tfoot><tr><td colspan="' + footCols + '" class="ft-l">Итого по разделу · ' + list.length + ' поз.</td><td class="n ft-v">' + docMoney(subtotal) + '</td></tr></tfoot></table></section>';
+}
+
+/* Условия: строка с ведущим тире — подпункт (тире с отступом, без точки). */
+function termsHtml(text: string) {
+  const list = textLines(text);
+  if (!list.length) return '';
+  const items = list.map((s) => {
+    const first = s.charAt(0);
+    if (first === '-' || first === '–' || first === '—') {
+      return '<li class="tl-sub">' + rich(s.slice(1).trim()) + '</li>';
+    }
+    return '<li>' + richBlock(s) + '</li>';
+  }).join('');
+  return '<section class="terms"><h3>Условия и примечания</h3><ul>' + items + '</ul></section>';
 }
 
 export interface DocInput { project: string; address: string; lines: (EstimateLine & { calcQty?: number })[]; totals: EstimateTotalsView & { other?: number }; options: EstimateDocOptions; }
@@ -269,21 +302,55 @@ export function buildEstimateHtml(input: DocInput): string {
     '.grand span{font-size:12px;text-transform:uppercase;letter-spacing:1.1px;font-weight:700;opacity:.95}.grand b{font-size:28px;font-weight:800;font-variant-numeric:tabular-nums}',
     '.terms{padding:' + gap + 'px 26px 0}.terms h3{margin:0 0 8px;font-size:13px;text-transform:uppercase;letter-spacing:.9px;color:var(--ad)}',
     '.terms ul{margin:0;padding-left:18px}.terms li{margin-bottom:5px}',
+    '.terms li.tl-sub{list-style:none;margin-left:16px;color:var(--ink)}',
+    '.terms li.tl-sub::before{content:"— ";color:var(--mut)}',
+    '.rl-h{display:block;font-size:1.18em;font-weight:800;margin:2px 0;color:var(--ad)}',
+    '.rl-h2{display:block;font-size:1.06em;font-weight:700;margin:2px 0}',
     '.sign{display:grid;grid-template-columns:1fr 1fr;gap:22px;padding:' + gap + 'px 26px 0}',
     '.sign .box{border-top:1px solid var(--line);padding-top:9px}.sign .who{font-size:10.5px;text-transform:uppercase;letter-spacing:.9px;color:var(--mut)}',
     '.sign .name{font-weight:700;margin-top:3px}.sign .line{margin-top:22px;border-bottom:1px solid var(--ink);height:1px}.sign .hint{font-size:11px;color:var(--mut);margin-top:4px}',
     'footer{margin-top:' + gap + 'px;padding:14px 26px;background:var(--soft);border-top:1px solid var(--line);display:flex;justify-content:space-between;gap:12px;font-size:11.5px;color:var(--mut);flex-wrap:wrap}',
-    '@media(max-width:640px){body{padding:10px 8px 26px}.head{padding:16px}.meta{text-align:left}',
-    '.object>div,.sec,.kpis,.terms,.sign{padding-left:14px;padding-right:14px}.intro,.totals{margin-left:14px;margin-right:14px}.sign{grid-template-columns:1fr}',
-    '.tbl thead,.tbl tfoot{display:none}.tbl tr{display:block;border:1px solid var(--line);border-radius:10px;margin-bottom:9px;padding:6px 10px;background:' + sheet + '}',
+    '@media(max-width:640px){body{padding:8px 6px 24px}',
+    '.head{padding:14px 12px;gap:10px}.meta{text-align:left;min-width:0}.doc-title{font-size:13px}',
+    '.object{grid-template-columns:1fr}.object>div{padding:8px 12px}',
+    '.intro{margin:10px 12px 0;padding:8px 10px;font-size:12.5px}',
+    '.kpis{grid-template-columns:1fr 1fr;gap:8px;padding:10px 12px 0}.k-v{font-size:17px}.kpi-main .k-v{font-size:19px}',
+    '.sec{padding:12px 12px 0}.sec-h h2{font-size:13.5px;min-width:120px}.sec-sum{font-size:12px;padding:3px 8px}',
+    '.tbl thead,.tbl tfoot{display:none}.tbl,.tbl tbody{display:block}',
+    '.tbl tr{display:block;border:1px solid var(--line);border-radius:10px;margin-bottom:7px;padding:7px 9px;background:' + sheet + '}',
     '.tbl tbody tr:nth-child(even){background:' + sheet + '}',
-    '.tbl td{display:flex;justify-content:space-between;gap:12px;border:none;padding:4px 0;text-align:right}',
-    '.tbl td::before{content:attr(data-l);color:var(--mut);font-size:11px;text-transform:uppercase;letter-spacing:.6px;text-align:left}',
-    '.tbl td.nm{font-size:14px;font-weight:700;text-align:left;display:block}.tbl td.nm::before{display:block;margin-bottom:2px}.tbl td.idx{display:none}.grand b{font-size:23px}}',
+    '.tbl td{display:none;border:none;padding:0}',
+    '.tbl td.nm{display:block;font-size:13px;font-weight:700;line-height:1.35;padding:0 0 3px}',
+    '.tbl td.n[data-l="Кол-во (факт)"]{display:inline;font-size:12px;color:var(--mut)}',
+    '.tbl td.n[data-l="Кол-во (факт)"]::after{content:" " attr(data-u)}',
+    '.tbl td.n[data-l="Цена"]{display:inline;font-size:12px;color:var(--mut)}',
+    '.tbl td.n[data-l="Цена"]::before{content:" × "}',
+    '.tbl td.n.sum{display:inline;float:right;font-size:13px}',
+    '.tbl td.n.sum::before{content:"= ";color:var(--mut)}',
+    '.tbl tr::after{content:"";display:block;clear:both}',
+    '.totals{margin:12px 12px 0}.totals td{padding:6px 10px;font-size:12.5px}',
+    '.grand{padding:10px 12px}.grand b{font-size:20px}',
+    '.terms{padding:12px 12px 0}.terms li{font-size:12.5px;margin-bottom:4px}.terms li.tl-sub{margin-left:12px}',
+    '.sign{grid-template-columns:1fr;gap:14px;padding:12px 12px 0}',
+    'footer{margin-top:12px;padding:10px 12px;font-size:10.5px}}',
+    /* Печать: внутренние отступы 10px + поля листа 12mm, переносы разрешены,
+       overflow:visible — ничего не обрезается и не растягивается на край листа. */
     '@page{size:A4;margin:12mm}',
-    '@media print{body{background:#fff;padding:0}.sheet{max-width:none;border:none;border-radius:0;box-shadow:none}',
+    '@media print{:root{--fs:11px;--pad:4px 6px}body{background:#fff;padding:0}',
+    '.sheet{max-width:none;width:100%;border:none;border-radius:0;box-shadow:none;overflow:visible}',
+    '.head{padding:12px 10px;gap:12px}.brand{min-width:0}.meta{min-width:0}',
+    '.object>div{padding:7px 10px}',
+    '.intro{margin:8px 10px 0;padding:8px 10px}',
+    '.kpis{padding:8px 10px 0;gap:8px}.k-v{font-size:16px}.kpi-main .k-v{font-size:18px}',
+    '.sec{padding:9px 10px 0}.sec-h{margin-bottom:6px}.sec-h h2{font-size:12.5px;min-width:120px}',
+    '.tbl th{white-space:normal}.tbl td{white-space:normal}.tbl .nm{word-break:break-word}.tbl .n,.tbl .u{white-space:nowrap}',
+    '.totals{margin:9px 10px 0}.totals td{padding:5px 10px}.totals td.n{white-space:nowrap}',
+    '.grand{padding:9px 10px}.grand b{font-size:19px}',
+    '.terms{padding:9px 10px 0}',
+    '.sign{padding:9px 10px 0;gap:14px}.sign .line{margin-top:16px}',
+    'footer{margin-top:9px;padding:8px 10px;background:transparent}',
     '.head,.kpi,.chip,.grand,.tbl th,.totals,.sec-sum{-webkit-print-color-adjust:exact;print-color-adjust:exact}',
-    '.tbl thead{display:table-header-group}.tbl tr,.kpi,.totals,.sign{break-inside:avoid}footer{background:#fff}}',
+    '.tbl thead{display:table-header-group}.tbl tr,.kpi,.totals,.sign{break-inside:avoid}}',
   ].join('');
 
   const kpis = o.showKpis
@@ -296,9 +363,9 @@ export function buildEstimateHtml(input: DocInput): string {
     : '';
 
   const body = o.groupSections
-    ? tableHtml('Расходные материалы и оборудование', mats, o, 'mat', 'Материалы')
+    ? tableHtml('Расходные материалы', mats, o, 'mat', 'Материалы')
       + tableHtml('Электромонтажные работы', works, o, 'work', 'Работы')
-      + (others.length ? tableHtml('Прочее', others, o, 'other', 'Прочее') : '')
+      + (others.length ? tableHtml('', others, o, 'other', 'Прочее') : '')
     : tableHtml('Состав сметы', lines, o, 'mat', 'Смета');
 
   const totalRows = [
@@ -310,11 +377,10 @@ export function buildEstimateHtml(input: DocInput): string {
     o.showVat && t.vat ? '<tr><td>НДС</td><td class="n">' + rub(t.vat) + '</td></tr>' : '',
   ].join('');
 
-  const termsList = textLines(o.terms);
-  const terms = termsList.length
-    ? '<section class="terms"><h3>Условия и примечания</h3><ul>' + termsList.map((s) => '<li>' + esc(s) + '</li>').join('') + '</ul></section>'
+  const terms = termsHtml(o.terms);
+  const intro = o.intro.trim()
+    ? '<p class="intro">' + textLines(o.intro).map(richBlock).join('<br>') + '</p>'
     : '';
-  const intro = o.intro.trim() ? '<p class="intro">' + esc(clean(o.intro.trim())).split(NL).join('<br>') + '</p>' : '';
   const validUntil = ruDate(addDays(o.docDate, o.validDays));
   const metaNo = o.contractNo.trim() ? '№ ' + esc(o.contractNo.trim()) + ' · ' : '';
 
@@ -322,7 +388,7 @@ export function buildEstimateHtml(input: DocInput): string {
     + '<meta name="viewport" content="width=device-width,initial-scale=1">'
     + '<title>' + esc(o.title) + ' — ' + esc(project) + '</title>'
     + '<style>' + css + '</style></head><body><div class="sheet">'
-    + '<header class="head"><div class="brand"><div class="mark">' + mark + '</div><div><div class="co">' + esc(o.company || 'Исполнитель') + '</div>'
+    + '<header class="head"><div class="brand"><div class="mark">' + mark + '</div><div><div class="co">' + rich(o.company || 'Исполнитель') + '</div>'
     + (contacts ? '<div class="contacts">' + contacts + '</div>' : '') + '</div></div>'
     + '<div class="meta"><div class="doc-title">' + esc(o.title) + '</div>'
     + '<div class="meta-rows">' + metaNo + 'от ' + esc(ruDate(o.docDate)) + '</div>'
@@ -334,8 +400,8 @@ export function buildEstimateHtml(input: DocInput): string {
     + '<section class="totals"><table><tbody>' + totalRows + '</tbody></table>'
     + '<div class="grand"><span>Всего по смете</span><b>' + rub(t.grand) + '</b></div></section>'
     + terms
-    + '<section class="sign"><div class="box"><div class="who">Исполнитель</div><div class="name">' + esc(o.signer || o.company || '—') + '</div><div class="line"></div><div class="hint">подпись / дата</div></div>'
+    + '<section class="sign"><div class="box"><div class="who">Исполнитель</div><div class="name">' + rich(o.signer || o.company || '—') + '</div><div class="line"></div><div class="hint">подпись / дата</div></div>'
     + '<div class="box"><div class="who">Заказчик</div><div class="name">&nbsp;</div><div class="line"></div><div class="hint">подпись / дата</div></div></section>'
-    + '<footer><span>' + esc(o.footerNote) + '</span><span>' + esc(ruDate(o.docDate)) + ' · ' + lines.length + ' поз. · ' + rub(t.grand) + '</span></footer>'
+    + '<footer><span>' + rich(o.footerNote) + '</span><span>' + esc(ruDate(o.docDate)) + ' · ' + lines.length + ' поз. · ' + rub(t.grand) + '</span></footer>'
     + '</div></body></html>';
 }

@@ -1,11 +1,12 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { buildEstimateHtml, DEFAULT_DOC_OPTIONS, docFileName, docMoney, docTotals, loadDocOptions, saveDocOptions, ACCENTS, type EstimateDocOptions } from '../state/estimateDoc';
 import { tgMessage, useTelegram, type EstimateLine, type EstimateTotalsView } from '../state/telegram';
-import { SendComposer } from './TelegramDialogs';
+import SendComposer from './SendDialog';
 
 /* Чекбокс в одну строку: класс check (конвенция index.css) + inline row-direction. */
 const chkLabel: React.CSSProperties = { display: 'flex', flexDirection: 'row', alignItems: 'center', gap: 8, justifyContent: 'flex-start', textAlign: 'left', cursor: 'pointer', fontSize: 12.5, color: '#2b2620', margin: '4px 0', lineHeight: 1.3, fontWeight: 500 };
 const chkBox: React.CSSProperties = { width: 15, height: 15, flex: '0 0 15px', margin: 0, accentColor: '#c2622c', cursor: 'pointer', display: 'inline-block' };
+const RICH_HINT = 'Формат: **жирный**, *курсив*, _подчёркнутый_, # заголовок, ## подзаголовок; строка с тире в начале — подпункт.';
 
 const CSS = `
 .ep-scrim{position:fixed;inset:0;z-index:170;display:grid;place-items:center;padding:14px;background:radial-gradient(900px 520px at 20% 6%,rgba(194,98,44,.3),transparent 62%),radial-gradient(760px 460px at 86% 94%,rgba(12,110,95,.26),transparent 60%),rgba(20,16,12,.66);backdrop-filter:blur(5px);animation:epIn .18s ease}
@@ -53,6 +54,7 @@ const CSS = `
 .ep .btn.bl:hover{color:#fff}
 .ep .btn.mini{padding:4px 9px;font-size:11.5px}
 .ep .mut{color:var(--mut);font-size:11.5px}
+.ep .hint{color:var(--mut);font-size:10.5px;margin-top:3px}
 .ep .pill{display:inline-flex;align-items:center;gap:6px;padding:4px 10px;border-radius:20px;font-size:11.5px;border:1px solid var(--line);background:#fff;color:var(--mut);flex:0 0 auto}
 .ep .pill.ok{color:#1c7a4a;border-color:#bfe6cf;background:#f0fbf4}
 .ep .pill.bad{color:var(--bad);border-color:#e9c6c1;background:#fdeeec}
@@ -82,8 +84,8 @@ interface Props {
   onClose: () => void;
   project: string;
   address: string;
-  lines: EstimateLine[];
-  totals: EstimateTotalsView;
+  lines: (EstimateLine & { calcQty?: number })[];
+  totals: EstimateTotalsView & { other?: number };
 }
 
 export default function EstimatePreview({ open, onClose, project, address, lines, totals }: Props) {
@@ -198,6 +200,7 @@ export default function EstimatePreview({ open, onClose, project, address, lines
             <h5>Исполнитель</h5>
             <label>Название / ФИО</label>
             <input type="text" value={o.company} onChange={(e) => set('company', e.target.value)} />
+            <div className="hint">{RICH_HINT}</div>
             <div className="g2">
               <div><label>Телефон</label><input type="text" value={o.phone} placeholder="+7 900 000-00-00" onChange={(e) => set('phone', e.target.value)} /></div>
               <div><label>E-mail</label><input type="text" value={o.email} placeholder="mail@site.ru" onChange={(e) => set('email', e.target.value)} /></div>
@@ -245,8 +248,10 @@ export default function EstimatePreview({ open, onClose, project, address, lines
             <h5>Тексты</h5>
             <label>Вступление</label>
             <textarea value={o.intro} onChange={(e) => set('intro', e.target.value)} />
-            <label>Условия (каждая строка — пункт)</label>
+            <div className="hint">{RICH_HINT}</div>
+            <label>Условия (каждая строка — пункт; строка с тире в начале — подпункт)</label>
             <textarea value={o.terms} style={{ minHeight: 120 }} onChange={(e) => set('terms', e.target.value)} />
+            <div className="hint">{RICH_HINT}</div>
             <label>Примечание в подвале</label>
             <input type="text" value={o.footerNote} onChange={(e) => set('footerNote', e.target.value)} />
             <div className="row" style={{ marginTop: 10 }}>
@@ -285,7 +290,7 @@ export default function EstimatePreview({ open, onClose, project, address, lines
         </div>
 
         <div className="ep-f">
-          <span className="note">{note || 'Документ самодостаточный: открывается офлайн, печатается в A4, на телефоне таблицы превращаются в карточки. Прокрутка справа показывает весь лист до подписей.'}</span>
+          <span className="note">{note || 'Документ самодостаточный: открывается офлайн, на телефоне таблицы сжимаются в компактные карточки, печать настроена под A4 с полями. Отправка: файл сверху, текст подписью — одно сообщение.'}</span>
           <button className="btn" onClick={() => void copy()}>Копировать HTML</button>
           <button className="btn" onClick={download}>Скачать HTML</button>
           <button className="btn bl" onClick={print} disabled={tab !== 'doc'}>Печать / PDF</button>
