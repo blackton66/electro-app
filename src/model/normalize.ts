@@ -28,7 +28,7 @@ function normalizePanel(p: PanelConfig | undefined): PanelConfig | undefined {
     rails,
     mainA: Math.max(0, Number(p.mainA) || 0), mainManual: Boolean(p.mainManual),
     labelW: Math.min(60, Math.max(10, Number(p.labelW) || 18)),
-    labelH: Math.min(40, Math.max(6, Number(p.labelH) || 12)),
+    labelH: Math.min(40, Math.max(10, Number(p.labelH) || 12)),
     labelFont: Math.min(14, Math.max(5, Number(p.labelFont) || 7)),
     labelCable: p.labelCable !== false, labelLoad: p.labelLoad !== false,
     updatedAt: Number(p.updatedAt) || Date.now(),
@@ -148,5 +148,11 @@ export function normalizePlanData(d: Partial<PlanData> | undefined): PlanData {
     if (!changed) break;
   }
 
-  return { walls, openings, rooms, points, circuits, links, routing: s.routing ?? null, settings, panel: normalizePanel(s.panel) };
+  /* Блок сметы заказа (inputM, picked, manual, локальные цены/имена/скрытия) переносится как есть:
+     раньше normalize его терял, и правки заказа пропадали после выхода из проекта. */
+  return {
+    walls, openings, rooms, points, circuits, links, routing: s.routing ?? null, settings,
+    panel: normalizePanel(s.panel),
+    estimate: s.estimate ? { ...s.estimate } : undefined,
+  };
 }

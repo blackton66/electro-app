@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import type { Estimate, EstimateRow } from '../model/types';
 import { newId } from '../model/helpers';
 import { calcAll } from '../calc/electric';
@@ -62,6 +62,7 @@ const secLabel = (s: 'mat' | 'work' | 'other') => (s === 'mat' ? 'Материа
 
 export default function EstimateWindow({ onBack }: { onBack: () => void }) {
   const updateCurrent = useAppStore((s) => s.updateCurrent);
+  const saveCurrent = useAppStore((s) => s.saveCurrent);
   const current = useAppStore((s) => s.current);
   const cfg = useEstimateConfig((s) => s.cfg);
   const tg = useTelegram();
@@ -72,6 +73,17 @@ export default function EstimateWindow({ onBack }: { onBack: () => void }) {
   const [previewOpen, setPreviewOpen] = useState(false);
   const [tpl, setTpl] = useState(ESTIMATE_TEMPLATES[0].id);
   const [manualChat, setManualChat] = useState('');
+  const saveTimer = useRef<number | undefined>(undefined);
+
+  /* Автосохранение правок сметы заказа (включая длину ввода): дебаунс 900 мс,
+     при закрытии окна несохранённый остаток сбрасывается сразу. */
+  const scheduleSave = () => {
+    if (saveTimer.current) window.clearTimeout(saveTimer.current);
+    saveTimer.current = window.setTimeout(() => { saveTimer.current = undefined; void saveCurrent(); }, 900);
+  };
+  useEffect(() => () => {
+    if (saveTimer.current) { window.clearTimeout(saveTimer.current); saveTimer.current = undefined; void useAppStore.getState().saveCurrent(); }
+  }, []);
 
   const calcs = useMemo(() => (data ? calcAll(data) : []), [data]);
   const local: Estimate = data?.estimate ?? {};
@@ -88,8 +100,10 @@ export default function EstimateWindow({ onBack }: { onBack: () => void }) {
 
   if (!data) return null;
 
-  const setEst = (patch: Partial<Estimate>) =>
+  const setEst = (patch: Partial<Estimate>) => {
     updateCurrent((p) => ({ ...p, data: { ...p.data, estimate: { ...(p.data.estimate ?? {}), ...patch } } }));
+    scheduleSave();
+  };
   const setKey = (field: 'prices' | 'workPrices' | 'buy' | 'workBuy', key: string, v: number) =>
     setEst({ [field]: { ...(local[field] ?? {}), [key]: v } } as Partial<Estimate>);
   const dropKey = (field: 'prices' | 'workPrices' | 'buy' | 'workBuy', key: string) => {
@@ -121,7 +135,11 @@ export default function EstimateWindow({ onBack }: { onBack: () => void }) {
     setEst({ custom: [...(local.custom ?? []), ...t.rows.map((r) => ({ id: newId(), section: r.section, name: r.name, unit: r.unit, qty: r.qty, price: r.price }))] });
   };
   const resetLocalAll = () => {
-    if (confirm('Сбросить состав и правки этого заказа к смете по умолчанию?')) updateCurrent((p) => ({ ...p, data: { ...p.data, estimate: {} } }));
+    if (confirm('Сбросить состав и правки этого заказа к смете по умолчанию?')) setEstAndSave({});
+  };
+  const setEstAndSave = (patch: Partial<Estimate>) => {
+    updateCurrent((p) => ({ ...p, data: { ...p.data, estimate: patch } }));
+    scheduleSave();
   };
   const localOverrideCount =
     Object.keys(local.prices ?? {}).length + Object.keys(local.workPrices ?? {}).length +
@@ -208,7 +226,7 @@ export default function EstimateWindow({ onBack }: { onBack: () => void }) {
       <style>{EST_CSS}{EW_CSS}</style>
       <div className="ew-top no-print">
         <button className="btn" onClick={onBack}>← К расчётам</button>
-        <div><div className="t">Смета заказа — {project}</div><div className="s">{manualMode ? 'Состав собирается вручную: строки тянут количество и цену из расчёта проекта' : 'Авто по плану: все строки расчёта, кроме скрытых'}</div></div>
+        <div><div className="t">Смета заказа — {project}</div><div className="s">{manualMode ? 'Состав собирается вручную: строки тянут количество и цену из расчёта проекта' : 'Авто по плану: все строки расчёта, кроме скрытых'} · правки сохраняются автоматически</div></div>
         <span style={{ flex: 1 }} />
         <button className="btn" onClick={() => setPickOpen(true)}>Выбрать позиции</button>
         <button className="btn" onClick={() => setEst({ manual: !manualMode })}>{manualMode ? 'Авто по плану' : 'Формировать вручную'}</button>
@@ -236,9 +254,10 @@ export default function EstimateWindow({ onBack }: { onBack: () => void }) {
               <input type="number" min={0} step="0.5" value={local.inputM ?? 0} onChange={(e) => setEst({ inputM: Math.max(0, Number(e.target.value) || 0) })} />
             </label>
             <span className="muted">
+              Значение сохраняется вместе с проектом (автосохранение ~1 сек) и не пропадает при выходе.
               При длине &gt; 0 в смету попадают: работа «Прокладка вводного кабеля 6 мм² (подъездный щит → квартирный)» и метраж кабеля,
               добавленный к материалу ВВГнг(А)-LS 3×6. Обе позиции — обычные строки сметы по умолчанию: их цена, имя, группа и ★
-              настраиваются один раз там («Работы» и «Материалы»), здесь меняется только длина и, при необходимости, факт заказа.
+              настраиваются один раз там, здесь меняется только длина и, при необходимости, факт заказа.
             </span>
           </div>
         </div>
