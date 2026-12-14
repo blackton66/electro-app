@@ -3,7 +3,7 @@ import type { EstimateRow } from '../model/types';
 import { DEFAULT_MATERIAL_PRICES, ESTIMATE_TEMPLATES, composeEstimate } from '../calc/prices';
 import { calcAll } from '../calc/electric';
 import { newId } from '../model/helpers';
-import { materialCatalog, resolveEstimate, useEstimateConfig, workCatalog } from '../state/estimateStore';
+import { dispGroup, materialCatalog, normGroup, resolveEstimate, useEstimateConfig, workCatalog } from '../state/estimateStore';
 import { useTelegram } from '../state/telegram';
 import { useAppStore } from '../state/store';
 import { classifyItem, DEFAULT_GROUPS } from '../calc/excelImport';
@@ -78,10 +78,11 @@ export default function DefaultEstimate({ onBack }: { onBack: () => void }) {
 
   const [tab, setTab] = useState<Tab>('mat');
   const [q, setQ] = useState('');
-  const [showHidden, setShowHidden] = useState(true);
+  const [showHidden, setShowHidden] = useState(false);
   const [favOnly, setFavOnly] = useState(false);
   const [grouped, setGrouped] = useState(true);
-  const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
+  /* Свёрнутость аккордеона — отдельно для каждой вкладки; по умолчанию всё свёрнуто. */
+  const [openMap, setOpenMap] = useState<Record<string, Record<string, boolean>>>({});
   const [newGroup, setNewGroup] = useState('');
   const [subFor, setSubFor] = useState<string | null>(null);
   const [subVal, setSubVal] = useState('');
@@ -101,6 +102,9 @@ export default function DefaultEstimate({ onBack }: { onBack: () => void }) {
   const [msg, setMsg] = useState('');
 
   const favSet = useMemo(() => new Set(cfg.favorites), [cfg.favorites]);
+  const listTab: 'mat' | 'work' | 'custom' = tab === 'custom' ? 'custom' : tab === 'work' ? 'work' : 'mat';
+  const isOpen = (path: string) => !!openMap[tab]?.[path];
+  const setOpen = (path: string, v: boolean) => setOpenMap((m) => ({ ...m, [tab]: { ...(m[tab] ?? {}), [path]: v } }));
 
   const positions: Pos[] = useMemo(() => {
     const mats: Pos[] = materialCatalog(cfg).map((n) => ({
@@ -122,45 +126,54 @@ export default function DefaultEstimate({ onBack }: { onBack: () => void }) {
     return all.sort((a, b) => (idx.get(a.key) ?? 1e6) - (idx.get(b.key) ?? 1e6));
   }, [cfg]);
 
-  const groupOf = (p: Pos) => cfg.groups[p.key] ?? classifyItem(p.base, p.section);
+  /* Путь группы позиции всегда с префиксом её раздела: mat:: / work:: / custom:: */
+  const groupOf = (p: Pos) => normGroup(cfg.groups[p.key] ?? classifyItem(p.base, p.section), p.section);
+  /* Объявлен ДО всех memo, которые его используют (иначе TDZ при рендере). */
+  const dispPath = (p: string) => dispGroup(p);
+  const groupName = (path: string) => dispPath(path).split(' / ').pop() ?? path;
+  const groupRoot = (path: string) => dispPath(path).split(' / ')[0];
   const matches = (p: Pos) =>
     (showHidden || !p.hidden) &&
     (!favOnly || favSet.has(p.key)) &&
-    (!q.trim() || p.name.toLowerCase().includes(q.trim().toLowerCase()) || groupOf(p).toLowerCase().includes(q.trim().toLowerCase()));
+    (!q.trim() || p.name.toLowerCase().includes(q.trim().toLowerCase()) || groupName(groupOf(p)).toLowerCase().includes(q.trim().toLowerCase()));
   const visibleAny = useMemo(() => positions.filter(matches), [positions, showHidden, favOnly, q, cfg.groups]); // eslint-disable-line react-hooks/exhaustive-deps
-  const tabPos = positions.filter((p) => p.section === (tab === 'custom' ? 'custom' : tab === 'preview' ? 'mat' : tab));
+  const tabPos = positions.filter((p) => p.section === listTab);
   const visible = tabPos.filter(matches);
 
-  /* Группа видна во вкладке, если: в ней есть видимые строки этой вкладки; ИЛИ она верхнего
-     уровня и пустая (мишень); ИЛИ её предок жив в этой вкладке; ИЛИ вся её ветка пуста везде
-     (новая созданная ветка видна везде как мишень). Пустые подгруппы чужих разделов не лезут. */
   const groups = useMemo(() => {
     const directHere = new Set(visible.map(groupOf));
     const ancestors = (p: string) => {
       const out: string[] = [];
-      const parts = p.split(' / ');
-      for (let i = 1; i < parts.length; i++) out.push(parts.slice(0, i).join(' / '));
+      const sec = p.slice(0, p.indexOf('::') + 2);
+      const parts = dispPath(p).split(' / ');
+      for (let i = 1; i < parts.length; i++) out.push(sec + parts.slice(0, i).join(' / '));
       return out;
     };
     const included = new Set<string>();
     const addWithAncestors = (p: string) => { included.add(p); ancestors(p).forEach((a) => included.add(a)); };
     directHere.forEach(addWithAncestors);
-    const aliveAnywhere = (p: string) => [p, ...ancestors(p)].some((a) => visibleAny.some((x) => groupOf(x) === a));
-    const aliveHere = (p: string) => [p, ...ancestors(p)].some((a) => directHere.has(a));
-    cfg.groupOrder.forEach((p) => {
-      if (included.has(p)) return;
-      if (!p.includes(' / ')) { addWithAncestors(p); return; }
-      if (!aliveAnywhere(p)) { addWithAncestors(p); return; }
-      if (aliveHere(p)) addWithAncestors(p);
+    /* Позиции есть хотя бы в одном разделе (с учётом фильтров). */
+    const itemsAnywhere = new Set(visibleAny.map(groupOf));
+    /* Legacy-имя (без ::) занято позициями хотя бы в одном разделе? */
+    const legacyBusy = (raw: string) => ['mat', 'work', 'custom'].some((s) =>
+      itemsAnywhere.has(s + '::' + raw) || [...itemsAnywhere].some((p) => p.startsWith(s + '::' + raw + ' / ')));
+    cfg.groupOrder.forEach((e) => {
+      const legacy = !e.includes('::');
+      const norm = legacy ? listTab + '::' + e : e;
+      if (included.has(norm)) return;
+      if (!legacy && norm.slice(0, norm.indexOf('::') + 2) !== listTab + '::') return; // пустая группа чужого раздела не показывается
+      if (itemsAnywhere.has(norm)) return; // группы с позициями уже добавлены выше
+      if (legacy && legacyBusy(e)) return; // legacy-дерево живёт в своём разделе(ах): здесь пустая копия не нужна
+      addWithAncestors(norm); // полностью пустые мишени: новые — в своём разделе, legacy — везде
     });
     const present = [...included];
-    const ordered = DEFAULT_GROUPS.filter((g) => present.includes(g));
-    const rest = present.filter((g) => !DEFAULT_GROUPS.includes(g)).sort((a, b) => a.localeCompare(b, 'ru'));
+    const ordered = DEFAULT_GROUPS.map((g) => listTab + '::' + g).filter((g) => present.includes(g));
+    const rest = present.filter((g) => !ordered.includes(g)).sort((a, b) => dispPath(a).localeCompare(dispPath(b), 'ru'));
     return [...ordered, ...rest];
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [visible, visibleAny, cfg.groupOrder, cfg.groups]);
+  }, [visible, visibleAny, positions, cfg.groupOrder, cfg.groups, listTab]);
 
-  const move = (key: string, group: string) => { setGroup(key, group); setMsg(`Позиция перенесена в «${group}»`); };
+  const move = (key: string, group: string) => { setGroup(key, group); setMsg(`Позиция перенесена в «${groupName(group)}»`); };
   const reorder = (key: string, targetKey: string) => {
     if (key === targetKey) return;
     const keys = positions.map((p) => p.key);
@@ -175,9 +188,18 @@ export default function DefaultEstimate({ onBack }: { onBack: () => void }) {
   };
   const autoGroup = () => {
     const map: Record<string, string> = {};
-    positions.forEach((p) => { map[p.key] = classifyItem(p.base, p.section); });
+    positions.forEach((p) => { map[p.key] = p.section + '::' + classifyItem(p.base, p.section); });
     setGroups(map);
-    setMsg('Позиции разложены по группам по типу');
+    setMsg('Позиции разложены по группам по типу (внутри своего раздела)');
+  };
+  const createTop = () => {
+    const n = newGroup.trim();
+    if (!n) return;
+    const path = listTab + '::' + n;
+    if (!cfg.groupOrder.includes(path)) patch({ groupOrder: [...cfg.groupOrder, path] });
+    setNewGroup('');
+    setOpen(path, true);
+    setMsg(`Группа «${n}» создана в разделе текущей вкладки`);
   };
   const createSub = (parent: string) => {
     const n = subVal.trim();
@@ -185,8 +207,22 @@ export default function DefaultEstimate({ onBack }: { onBack: () => void }) {
     const path = parent + ' / ' + n;
     if (!cfg.groupOrder.includes(path)) patch({ groupOrder: [...cfg.groupOrder, path] });
     setSubFor(null); setSubVal('');
-    setCollapsed((s) => ({ ...s, [parent]: false, [path]: false }));
-    setMsg(`Подгруппа «${n}» создана в «${parent}» — перетащите позиции за ⠿`);
+    setOpen(parent, true); setOpen(path, true);
+    setMsg(`Подгруппа «${n}» создана в «${groupName(parent)}» — перетащите позиции за ⠿`);
+  };
+  const commitRename = (path: string) => {
+    const n = renameVal.trim();
+    setRenaming(null);
+    if (!n) return;
+    const d = dispPath(path);
+    const prefix = d.includes(' / ') ? d.slice(0, d.lastIndexOf(' / ')) + ' / ' : '';
+    const sec = path.slice(0, path.indexOf('::') + 2);
+    renameGroup(path, sec + prefix + n);
+    setMsg(`Группа переименована в «${n}» (только в этом разделе); старые дубли-записи убраны`);
+  };
+  const commitDelete = (path: string) => {
+    deleteGroup(path);
+    setMsg(`Группа «${groupName(path)}» удалена из этого раздела; позиции перенесены в родительскую, старые дубли-записи убраны`);
   };
   const createPos = () => {
     const name = newName.trim();
@@ -280,8 +316,8 @@ export default function DefaultEstimate({ onBack }: { onBack: () => void }) {
               <td><button className={p.hidden ? 'btn mini dgr' : 'btn mini te'} onClick={() => toggleHidden(p.key)}>{p.hidden ? 'скрыта' : 'в смете'}</button></td>
               <td><button className={fav ? 'btn mini te' : 'btn mini'} title={fav ? 'Убрать из избранного (не добавлять в каждый заказ)' : 'В избранное: позиция всегда попадает в смету заказа'} onClick={() => toggleFavorite(p.key)}>{fav ? '★' : '☆'}</button></td>
               <td>
-                <select value={groupOf(p)} onChange={(e) => move(p.key, e.target.value)} title={groupOf(p)}>
-                  {[...new Set([...DEFAULT_GROUPS, ...groups, groupOf(p)])].map((g) => <option key={g} value={g}>{g}</option>)}
+                <select value={groupOf(p)} onChange={(e) => move(p.key, e.target.value)} title={dispPath(groupOf(p))}>
+                  {[...new Set([...groups, groupOf(p)])].map((g) => <option key={g} value={g}>{dispPath(g)}</option>)}
                 </select>
               </td>
               <td>
@@ -308,26 +344,26 @@ export default function DefaultEstimate({ onBack }: { onBack: () => void }) {
     const rows = visible.filter((p) => groupOf(p) === path);
     const children = groups.filter((g) => {
       if (!g.startsWith(path + ' / ')) return false;
-      return !g.slice(path.length + 3).includes(' / ');
+      return !dispPath(g).slice(dispPath(path).length + 3).includes(' / ');
     });
-    const open = !collapsed[path];
+    const open = isOpen(path);
     return (
       <div key={path} style={depth ? { marginLeft: depth * 18 } : undefined}>
         <div className={'de-gh' + (open ? ' open' : '') + (overGroup === path ? ' over' : '')}
-          onClick={() => setCollapsed((s) => ({ ...s, [path]: !s[path] }))}
+          onClick={() => setOpen(path, !open)}
           onDragOver={(e) => { e.preventDefault(); setOverGroup(path); }}
           onDragLeave={() => setOverGroup((v) => (v === path ? null : v))}
           onDrop={(e) => { e.preventDefault(); if (dragKey) move(dragKey, path); setDragKey(null); setOverGroup(null); }}>
           <span className="car">▶</span>
           {renaming === path
-            ? <input type="text" value={renameVal} autoFocus onClick={(e) => e.stopPropagation()} onChange={(e) => setRenameVal(e.target.value)} onBlur={() => { renameGroup(path, renameVal); setRenaming(null); }} onKeyDown={(e) => { if (e.key === 'Enter') { renameGroup(path, renameVal); setRenaming(null); } }} style={{ width: 240 }} />
-            : <b>{path.split(' / ').pop()}</b>}
-          {depth > 0 && <span className="muted" style={{ fontSize: 10.5 }}>подгруппа · {path.split(' / ')[0]}</span>}
+            ? <input type="text" value={renameVal} autoFocus onClick={(e) => e.stopPropagation()} onChange={(e) => setRenameVal(e.target.value)} onBlur={() => commitRename(path)} onKeyDown={(e) => { if (e.key === 'Enter') commitRename(path); if (e.key === 'Escape') setRenaming(null); }} style={{ width: 240 }} />
+            : <b>{groupName(path)}</b>}
+          {depth > 0 && <span className="muted" style={{ fontSize: 10.5 }}>подгруппа · {groupRoot(path)}</span>}
           <span className="cnt">{rows.length}</span>
           <span className="row" style={{ gap: 5 }} onClick={(e) => e.stopPropagation()}>
-            <button className="btn mini" title="Создать подгруппу внутри" onClick={() => { setSubFor(path); setSubVal(''); setCollapsed((s) => ({ ...s, [path]: false })); }}>＋</button>
-            <button className="btn mini" title="Переименовать группу" onClick={() => { setRenaming(path); setRenameVal(path.split(' / ').pop() ?? path); }}>✎</button>
-            <button className="btn mini dgr" title="Удалить группу (позиции уйдут в родительскую)" onClick={() => deleteGroup(path)}>×</button>
+            <button className="btn mini" title="Создать подгруппу внутри" onClick={() => { setSubFor(path); setSubVal(''); setOpen(path, true); }}>＋</button>
+            <button className="btn mini" title="Переименовать группу (только в этом разделе)" onClick={() => { setRenaming(path); setRenameVal(groupName(path)); }}>✎</button>
+            <button className="btn mini dgr" title="Удалить группу и её старые дубли-записи" onClick={() => commitDelete(path)}>×</button>
           </span>
         </div>
         {subFor === path && (
@@ -338,12 +374,12 @@ export default function DefaultEstimate({ onBack }: { onBack: () => void }) {
           </div>
         )}
         {open && rows.length > 0 && renderTable(rows)}
-        {open && rows.length === 0 && children.length === 0 && <div className="muted" style={{ padding: '6px 10px' }}>Пусто — перетащите сюда позиции за ⠿.</div>}
+        {open && rows.length === 0 && children.length === 0 && <div className="muted" style={{ padding: '6px 10px' }}>Пусто — перетащите сюда позиции за ⠿ или удалите группу кнопкой ×.</div>}
         {open && children.map((c) => renderGroup(c, depth + 1))}
       </div>
     );
   };
-  const topGroups = groups.filter((g) => !g.includes(' / '));
+  const topGroups = groups.filter((g) => !dispPath(g).includes(' / '));
 
   return (
     <div className="de-page">
@@ -381,17 +417,18 @@ export default function DefaultEstimate({ onBack }: { onBack: () => void }) {
           <label className="check" style={chkLabel}><input style={chkBox} type="checkbox" checked={favOnly} onChange={(e) => setFavOnly(e.target.checked)} /><span>только избранные (★)</span></label>
           <label className="check" style={chkLabel}><input style={chkBox} type="checkbox" checked={grouped} onChange={(e) => setGrouped(e.target.checked)} /><span>группировать по типу</span></label>
           <div className="row" style={{ marginTop: 8 }}>
-            <button className="btn mini" onClick={() => setCollapsed(Object.fromEntries(groups.map((g) => [g, true])))}>Свернуть все</button>
-            <button className="btn mini" onClick={() => setCollapsed({})}>Развернуть все</button>
+            <button className="btn mini" onClick={() => setOpenMap((m) => ({ ...m, [tab]: {} }))}>Свернуть все</button>
+            <button className="btn mini" onClick={() => setOpenMap((m) => ({ ...m, [tab]: Object.fromEntries(groups.map((g) => [g, true])) }))}>Развернуть все</button>
           </div>
           <div className="row" style={{ marginTop: 6 }}><button className="btn mini te" onClick={autoGroup}>Автогруппы по типу</button></div>
+          <div className="muted small" style={{ marginTop: 6 }}>Свёрнутость запоминается отдельно для каждой вкладки; при открытии окна всё свёрнуто.</div>
 
           <h5>Группы и подгруппы</h5>
-          <input type="text" value={newGroup} placeholder="Новая группа верхнего уровня…" onChange={(e) => setNewGroup(e.target.value)} />
+          <input type="text" value={newGroup} placeholder="Новая группа в этом разделе…" onChange={(e) => setNewGroup(e.target.value)} />
           <div className="row" style={{ marginTop: 6 }}>
-            <button className="btn mini" disabled={!newGroup.trim()} onClick={() => { patch({ groupOrder: [...cfg.groupOrder, newGroup.trim()] }); setNewGroup(''); setMsg(`Группа «${newGroup.trim()}» создана`); }}>Создать</button>
+            <button className="btn mini" disabled={!newGroup.trim()} onClick={createTop}>Создать</button>
           </div>
-          <div className="muted small" style={{ marginTop: 6 }}>Пустая подгруппа видна только в том разделе, где жив её родитель; пустые группы верхнего уровня и новые пустые ветки видны везде как мишени.</div>
+          <div className="muted small" style={{ marginTop: 6 }}>Группы принадлежат разделу вкладки: одно имя в разных разделах — разные группы. Кнопка × удаляет группу раздела и её старые дубли-записи без префикса, поэтому «не удаляемые» ранее группы теперь убираются за один клик.</div>
 
           <h5>Новая позиция каталога</h5>
           <label>Название</label>
@@ -407,7 +444,7 @@ export default function DefaultEstimate({ onBack }: { onBack: () => void }) {
           <NumInput value={newPrice} min={0} step={1} onCommit={(v) => setNewPrice(v)} style={{ width: '100%' }} />
           <button className="btn pri" style={{ width: '100%', marginTop: 8 }} disabled={!newName.trim()} onClick={createPos}>Добавить позицию</button>
           <div className="muted small" style={{ marginTop: 6 }}>
-            Работа встаёт в каталог работ, материал — в каталог материалов; группа присваивается по типу, меняется перетаскиванием за ⠿ или селектом.
+            Работа встаёт в каталог работ, материал — в каталог материалов; группа присваивается по типу внутри своего раздела, меняется перетаскиванием за ⠿ или селектом.
             Звёздочка ★ в строке — «избранное»: позиция автоматически добавляется в смету каждого заказа.
           </div>
 
@@ -442,7 +479,7 @@ export default function DefaultEstimate({ onBack }: { onBack: () => void }) {
               <div className="muted" style={{ marginBottom: 8 }}>
                 {tab === 'custom'
                   ? 'Общие строки (транспортные, накладные, комплекты) в смете заказа и в документе идут обособленным разделом «Прочее», не смешиваясь с материалами и работами.'
-                  : 'Название правится прямо в строке (рамка появится при наведении); тяните за ⠿ на заголовок группы или подгруппы; ★ — избранное.'}
+                  : 'Название правится прямо в строке (рамка появится при наведении); тяните за ⠿ на заголовок группы или подгруппы своего раздела; ★ — избранное.'}
               </div>
               {!grouped && <div className="scroll tall">{renderTable(visible)}</div>}
               {grouped && <div className="scroll tall">{topGroups.map((g) => renderGroup(g, 0))}</div>}
@@ -534,18 +571,19 @@ export function PositionsPicker({ open, onClose, onAdd, existing, picked, onPick
     }
   }
   const favSet = useMemo(() => new Set(cfg.favorites), [cfg.favorites]);
+  const strip = (v: string) => dispGroup(v);
 
   const rows = useMemo(() => {
     const mats = materialCatalog(cfg).filter((n) => !cfg.hidden.includes('m:' + n)).map((n) => ({
       key: 'm:' + n, section: 'mat' as const, name: cfg.renames['m:' + n] ?? n, unit: /кабель|провод|гофр|витая|utp/i.test(n) ? 'м' : 'шт',
-      price: cfg.prices[n] ?? DEFAULT_MATERIAL_PRICES[n] ?? 0, group: cfg.groups['m:' + n] ?? classifyItem(n, 'mat'),
+      price: cfg.prices[n] ?? DEFAULT_MATERIAL_PRICES[n] ?? 0, group: strip(cfg.groups['m:' + n] ?? classifyItem(n, 'mat')),
     }));
     const works = workCatalog(cfg).filter((w) => !cfg.hidden.includes('w:' + w.code)).map((w) => ({
       key: 'w:' + w.code, section: 'work' as const, name: cfg.renames['w:' + w.code] ?? w.name, unit: w.unit,
-      price: cfg.workPrices[w.code] ?? w.price, group: cfg.groups['w:' + w.code] ?? classifyItem(w.name, 'work'),
+      price: cfg.workPrices[w.code] ?? w.price, group: strip(cfg.groups['w:' + w.code] ?? classifyItem(w.name, 'work')),
     }));
     const customs = cfg.custom.filter((r) => !cfg.hidden.includes('c:' + r.id)).map((r) => ({
-      key: 'c:' + r.id, section: r.section, name: r.name, unit: r.unit, price: r.price, group: cfg.groups['c:' + r.id] ?? 'Общие строки',
+      key: 'c:' + r.id, section: r.section, name: r.name, unit: r.unit, price: r.price, group: strip(cfg.groups['c:' + r.id] ?? 'Общие строки'),
     }));
     const all = [...mats, ...works, ...customs];
     const s = q.trim().toLowerCase();
@@ -590,14 +628,14 @@ export function PositionsPicker({ open, onClose, onAdd, existing, picked, onPick
         <div className="scroll tall">
           {groups.map((g) => {
             const list = rows.filter((r) => r.group === g);
-            const isOpen = !collapsed[g];
+            const isOpenG = !collapsed[g];
             return (
               <div key={g}>
-                <div className={'de-gh' + (isOpen ? ' open' : '')} onClick={() => setCollapsed((s) => ({ ...s, [g]: !s[g] }))}>
+                <div className={'de-gh' + (isOpenG ? ' open' : '')} onClick={() => setCollapsed((s) => ({ ...s, [g]: !s[g] }))}>
                   <span className="car">▶</span><b>{g}</b><span className="cnt">{list.length}</span>
                   <button className="btn mini" onClick={(e) => { e.stopPropagation(); setSel((s) => ({ ...s, ...Object.fromEntries(list.filter((r) => !favSet.has(r.key)).map((r) => [r.key, true])) })); }}>выбрать все</button>
                 </div>
-                {isOpen && (
+                {isOpenG && (
                   <table>
                     <thead><tr><th style={{ width: 34 }}></th><th>Позиция</th><th style={{ width: 64 }}>Ед.</th><th style={{ width: 96 }}>Цена, ₽</th><th style={{ width: 90 }}>Кол-во</th></tr></thead>
                     <tbody>

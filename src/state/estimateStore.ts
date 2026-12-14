@@ -17,6 +17,8 @@ export interface EstimateConfig {
   laborK: number;
   vatPercent: number;
   roundQty: number;
+  /* Значения групп могут быть с префиксом раздела: "mat::Имя", "work::Имя / Подгруппа".
+     Записи без префикса — наследие, нормализуются на чтении по разделу позиции. */
   groups: Record<string, string>;
   groupOrder: string[];
   posOrder: string[];
@@ -58,6 +60,11 @@ function load(): EstimateConfig {
 }
 const persist = (c: EstimateConfig) => { try { localStorage.setItem(KEY, JSON.stringify(c)); } catch { /* quota */ } };
 
+/* Раздел по ключу позиции и нормализация пути группы к виду "sec::Путь". */
+export const secOfKey = (k: string): 'mat' | 'work' | 'custom' => (k.startsWith('m:') ? 'mat' : k.startsWith('w:') ? 'work' : 'custom');
+export const normGroup = (raw: string, sec: string): string => (raw.includes('::') ? raw : sec + '::' + raw);
+export const dispGroup = (p: string): string => (p.includes('::') ? p.slice(p.indexOf('::') + 2) : p);
+
 interface CfgState {
   cfg: EstimateConfig;
   patch: (p: Partial<EstimateConfig>) => void;
@@ -75,8 +82,8 @@ interface CfgState {
   toggleFavorite: (key: string) => void;
   setGroup: (key: string, group: string) => void;
   setGroups: (map: Record<string, string>) => void;
-  renameGroup: (oldName: string, newName: string) => void;
-  deleteGroup: (name: string) => void;
+  renameGroup: (oldNorm: string, newNorm: string) => void;
+  deleteGroup: (norm: string) => void;
   setPosOrder: (keys: string[]) => void;
   replace: (c: EstimateConfig) => void;
   resetAll: () => void;
@@ -146,29 +153,41 @@ export const useEstimateConfig = create<CfgState>((set, get) => ({
   },
   setGroup: (key, group) => get().patch({ groups: { ...get().cfg.groups, [key]: group } }),
   setGroups: (map) => get().patch({ groups: { ...get().cfg.groups, ...map } }),
-  /* Переименование группы вместе с подгруппами (префикс «родитель / …»). */
-  renameGroup: (oldName, newName) => {
-    const n = newName.trim();
-    if (!n || n === oldName) return;
+  /* Переименование группы внутри её раздела (пути sec::), вместе с подгруппами;
+     legacy-дерево с тем же именем убирается из groupOrder, чтобы не воскресать пустой мишенью. */
+  renameGroup: (oldNorm, newNorm) => {
+    const n = newNorm.trim();
+    if (!n || n === oldNorm) return;
     const c = get().cfg;
+    const oldDisp = dispGroup(oldNorm);
     const groups: Record<string, string> = {};
     Object.entries(c.groups).forEach(([k, v]) => {
-      if (v === oldName) groups[k] = n;
-      else if (v.startsWith(oldName + ' / ')) groups[k] = n + v.slice(oldName.length);
+      const cur = normGroup(v, secOfKey(k));
+      if (cur === oldNorm) groups[k] = n;
+      else if (cur.startsWith(oldNorm + ' / ')) groups[k] = n + cur.slice(oldNorm.length);
       else groups[k] = v;
     });
-    get().patch({ groups, groupOrder: c.groupOrder.map((g) => (g === oldName ? n : g.startsWith(oldName + ' / ') ? n + g.slice(oldName.length) : g)) });
+    const groupOrder = c.groupOrder
+      .filter((g) => !(g === oldDisp || g.startsWith(oldDisp + ' / ')))
+      .map((g) => (g === oldNorm ? n : g.startsWith(oldNorm + ' / ') ? n + g.slice(oldNorm.length) : g));
+    get().patch({ groups, groupOrder });
   },
-  /* Удаление группы: позиции уходят в родительскую (или «Прочее»), подгруппы тоже. */
-  deleteGroup: (name) => {
+  /* Удаление группы раздела: позиции уходят в родительскую (или «Прочее» того же раздела);
+     из groupOrder убираются и нормализованное дерево раздела, и legacy-дерево с тем же именем. */
+  deleteGroup: (norm) => {
     const c = get().cfg;
-    const parent = name.includes(' / ') ? name.slice(0, name.lastIndexOf(' / ')) : 'Прочее';
+    const sec = norm.slice(0, norm.indexOf('::') + 2);
+    const disp = dispGroup(norm);
+    const parent = norm.includes(' / ') ? norm.slice(0, norm.lastIndexOf(' / ')) : sec + 'Прочее';
     const groups: Record<string, string> = {};
     Object.entries(c.groups).forEach(([k, v]) => {
-      if (v === name || v.startsWith(name + ' / ')) groups[k] = parent;
+      const cur = normGroup(v, secOfKey(k));
+      if (cur === norm || cur.startsWith(norm + ' / ')) groups[k] = parent;
       else groups[k] = v;
     });
-    get().patch({ groups, groupOrder: c.groupOrder.filter((g) => g !== name && !g.startsWith(name + ' / ')) });
+    const groupOrder = c.groupOrder.filter((g) =>
+      !(g === norm || g.startsWith(norm + ' / ') || g === disp || g.startsWith(disp + ' / ')));
+    get().patch({ groups, groupOrder });
   },
   setPosOrder: (keys) => get().patch({ posOrder: keys }),
   replace: (c) => { const n = { ...DEFAULT_ESTIMATE_CONFIG, ...c, renames: { ...(c.renames ?? {}) }, groups: { ...(c.groups ?? {}) }, extraWorks: [...(c.extraWorks ?? [])], favorites: [...(c.favorites ?? [])] }; persist(n); set({ cfg: n }); },
