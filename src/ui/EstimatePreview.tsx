@@ -20,20 +20,23 @@ const CSS = `
 .ep-x{margin-left:auto;width:31px;height:31px;border-radius:9px;border:1px solid var(--line);background:var(--surf);color:var(--mut);cursor:pointer;transition:.15s}
 .ep-x:hover{background:var(--bad);color:#fff;border-color:var(--bad);transform:rotate(90deg)}
 .ep-body{flex:1 1 auto;min-height:0;display:grid;grid-template-columns:322px minmax(0,1fr)}
-.ep-side{min-height:0;overflow:auto;border-right:1px solid var(--line);background:linear-gradient(180deg,#fffdf8,#f3ecdf);padding:12px}
+.ep-side{min-height:0;overflow:auto;border-right:1px solid var(--line);background:linear-gradient(180deg,#fffdf8,#f3ecdf);padding:12px;text-align:left}
 .ep-side h5{margin:14px 0 7px;font-size:10.5px;letter-spacing:1px;text-transform:uppercase;color:var(--cu);display:flex;align-items:center;gap:7px}
 .ep-side h5:first-child{margin-top:0}
 .ep-side h5::before{content:"";width:7px;height:7px;border-radius:2px;background:linear-gradient(135deg,var(--cu),var(--am))}
-.ep-side label{display:block;font-size:11px;color:var(--mut);margin:8px 0 3px}
-.ep input[type=text],.ep input[type=date],.ep input[type=number],.ep select,.ep textarea{width:100%;box-sizing:border-box;padding:7px 9px;border:1px solid var(--line);border-radius:9px;background:#fff;color:var(--ink);font:inherit}
+/* Обычные подписи полей — блоком; чекбоксы исключены, чтобы не ломать flex-строки. */
+.ep-side label:not(.chk){display:block;font-size:11px;color:var(--mut);margin:8px 0 3px;text-align:left}
+/* Чекбокс всегда в одну строку слева от подписи. */
+.ep .chk,.ep-side label.chk{display:flex;align-items:center;gap:8px;font-size:12.5px;line-height:1.3;cursor:pointer;padding:3px 0;margin:4px 0;color:var(--ink);text-align:left}
+.ep .chk input,.ep-side label.chk input{width:15px;height:15px;flex:0 0 15px;margin:0;accent-color:var(--cu);cursor:pointer;display:inline-block}
+.ep input[type=text],.ep input[type=date],.ep input[type=number],.ep select,.ep textarea{width:100%;box-sizing:border-box;padding:7px 9px;border:1px solid var(--line);border-radius:9px;background:#fff;color:var(--ink);font:inherit;text-align:left}
 .ep textarea{min-height:74px;resize:vertical;line-height:1.4}
 .ep input:focus,.ep select:focus,.ep textarea:focus{outline:none;border-color:var(--bl);box-shadow:0 0 0 3px rgba(31,111,178,.16)}
 .ep input[type=range]{width:100%;accent-color:var(--cu)}
 .ep input[type=color]{width:44px;height:32px;padding:0;border:1px solid var(--line);border-radius:8px;background:#fff;cursor:pointer}
 .ep .row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
 .ep .g2{display:grid;grid-template-columns:1fr 1fr;gap:8px}
-.ep .chk{display:flex;gap:7px;align-items:center;font-size:12.5px;cursor:pointer;padding:3px 0;color:var(--ink)}
-.ep .chk input{width:15px;height:15px;accent-color:var(--cu);cursor:pointer}
+.ep .g2>div{min-width:0}
 .ep .sw{display:flex;gap:6px;flex-wrap:wrap}
 .ep .sw button{width:24px;height:24px;border-radius:7px;border:2px solid transparent;cursor:pointer;box-shadow:0 2px 6px rgba(0,0,0,.18)}
 .ep .sw button.on{border-color:var(--ink);transform:scale(1.1)}
