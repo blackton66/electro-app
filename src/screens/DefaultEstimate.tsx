@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
 import type { EstimateRow } from '../model/types';
 import { DEFAULT_MATERIAL_PRICES, ESTIMATE_TEMPLATES, WORK_CATALOG, composeEstimate } from '../calc/prices';
 import { calcAll } from '../calc/electric';
@@ -9,9 +9,14 @@ import { useAppStore } from '../state/store';
 import { classifyItem, DEFAULT_GROUPS } from '../calc/excelImport';
 import ExcelImport, { Dialog, EST_CSS, money, type SlimLine } from '../ui/ExcelImport';
 import { RecipientsDialog } from '../ui/TelegramDialogs';
+import NumInput from '../ui/NumInput';
 
 type Tab = 'mat' | 'work' | 'custom' | 'preview';
 interface Pos { key: string; section: 'mat' | 'work' | 'custom'; name: string; base: string; unit: string; def: number; price: number; hidden: boolean; extra: boolean; rowId?: string; qty?: number; }
+
+/* Inline-стили чекбоксов: не зависят от глобальных правил и порядка CSS. */
+const chkLabel: React.CSSProperties = { display: 'flex', alignItems: 'center', gap: 8, justifyContent: 'flex-start', textAlign: 'left', cursor: 'pointer', fontSize: 12.5, color: '#2b2620', margin: '6px 0 3px', lineHeight: 1.3 };
+const chkBox: React.CSSProperties = { width: 15, height: 15, flex: '0 0 15px', margin: 0, accentColor: '#c2622c', cursor: 'pointer' };
 
 const PAGE_CSS = `
 .de-page{position:fixed;inset:0;z-index:120;display:flex;flex-direction:column;background:
@@ -23,15 +28,21 @@ const PAGE_CSS = `
 .de-top .t{font-weight:700}
 .de-top .s{font-size:11.5px;color:#6f6455}
 .de-body{flex:1;display:grid;grid-template-columns:274px minmax(0,1fr);min-height:0}
-.de-side{border-right:1px solid #e3dacb;background:linear-gradient(180deg,#fffdf8,#f3ecdf);overflow:auto;padding:12px}
+.de-side{border-right:1px solid #e3dacb;background:linear-gradient(180deg,#fffdf8,#f3ecdf);overflow:auto;padding:12px;text-align:left}
 .de-main{overflow:auto;padding:14px}
 .de-side h5{margin:12px 0 6px;font-size:10.5px;letter-spacing:1px;text-transform:uppercase;color:#c2622c}
 .de-side h5:first-child{margin-top:0}
-.de-side label{display:block;font-size:11.5px;color:#6f6455;margin:8px 0 3px}
+.de-side label{display:block;font-size:11.5px;color:#6f6455;margin:8px 0 3px;text-align:left}
 .de-tabs{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:12px}
 .de-tab{padding:7px 13px;border-radius:9px;border:1px solid #e3dacb;background:#fffdf8;cursor:pointer;font-weight:600;font-size:12.5px;color:#6f6455}
 .de-tab.on{background:linear-gradient(135deg,#c2622c,#e08a3c);color:#fff;border-color:transparent;box-shadow:0 5px 16px rgba(194,98,44,.3)}
 .de-status{padding:7px 14px;border-top:1px solid #e3dacb;background:#fffdf8;font-size:11.5px;color:#6f6455}
+/* Полная страница: списки и таблицы во всю высоту, без внутренних обрезок. */
+.de-page .de-main .scroll,.de-page .de-main .scroll.tall{max-height:none;overflow:visible}
+.de-page .de-card td input[type=text]{max-width:560px}
+.de-page .de-card td input[type=number]{max-width:120px}
+.de-page .de-card table{table-layout:auto}
+.de-page .de-card th:first-child,.de-page .de-card td:first-child{width:26px}
 @media(max-width:900px){.de-body{grid-template-columns:1fr}.de-side{display:none}}
 `;
 
@@ -141,7 +152,6 @@ export default function DefaultEstimate({ onBack }: { onBack: () => void }) {
     r.readAsText(f, 'utf-8');
   };
 
-  /* Предпросмотр на реальном заказе: состав сметы заказа + общие настройки. */
   const previewProject = projects.find((p) => p.id === previewId) ?? projects[0] ?? null;
   const preview = useMemo(() => {
     if (!previewProject) return null;
@@ -153,6 +163,12 @@ export default function DefaultEstimate({ onBack }: { onBack: () => void }) {
 
   const slim = (section: 'mat' | 'work'): SlimLine[] =>
     positions.filter((p) => p.section === section).map((p) => ({ key: p.key, baseName: p.base, name: p.name, unit: p.unit, price: p.price }));
+
+  const commitPrice = (p: Pos, v: number) => {
+    if (p.section === 'mat') setPrice(p.base, v);
+    else if (p.section === 'work') setWorkPrice(p.key.slice(2), v);
+    else if (p.rowId) patchCustom(p.rowId, { price: v });
+  };
 
   const renderTable = (rows: Pos[]) => (
     <table>
@@ -185,12 +201,9 @@ export default function DefaultEstimate({ onBack }: { onBack: () => void }) {
               ? <input type="text" value={p.unit} onChange={(e) => patchCustom(p.rowId!, { unit: e.target.value })} />
               : p.unit}</td>
             <td className="num">{p.def ? money(p.def) : '—'}</td>
-            <td><input type="number" step="any" value={p.price} onChange={(e) => {
-              const v = Number(e.target.value) || 0;
-              if (p.section === 'mat') setPrice(p.base, v);
-              else if (p.section === 'work') setWorkPrice(p.key.slice(2), v);
-              else if (p.rowId) patchCustom(p.rowId, { price: v });
-            }} /></td>
+            <td>
+              <NumInput value={p.price} step={0.01} title="Цена по умолчанию; пусто во время ввода — нормально" onCommit={(v) => commitPrice(p, v)} style={{ width: '100%' }} />
+            </td>
             <td><button className={p.hidden ? 'btn mini dgr' : 'btn mini te'} onClick={() => toggleHidden(p.key)}>{p.hidden ? 'скрыта' : 'в смете'}</button></td>
             <td>
               <select value={groupOf(p)} onChange={(e) => move(p.key, e.target.value)} title={groupOf(p)}>
@@ -244,8 +257,8 @@ export default function DefaultEstimate({ onBack }: { onBack: () => void }) {
 
           <h5>Поиск и вид</h5>
           <input type="text" value={q} placeholder="Поиск по названию / группе" onChange={(e) => setQ(e.target.value)} />
-          <label className="chk" style={{ marginTop: 8 }}><input type="checkbox" checked={showHidden} onChange={(e) => setShowHidden(e.target.checked)} />показывать скрытые позиции</label>
-          <label className="chk"><input type="checkbox" checked={grouped} onChange={(e) => setGrouped(e.target.checked)} />группировать по типу</label>
+          <label style={chkLabel}><input style={chkBox} type="checkbox" checked={showHidden} onChange={(e) => setShowHidden(e.target.checked)} /><span>показывать скрытые позиции</span></label>
+          <label style={chkLabel}><input style={chkBox} type="checkbox" checked={grouped} onChange={(e) => setGrouped(e.target.checked)} /><span>группировать по типу</span></label>
           <div className="row" style={{ marginTop: 8 }}>
             <button className="btn mini" onClick={() => setCollapsed(Object.fromEntries(groups.map((g) => [g, true])))}>Свернуть все</button>
             <button className="btn mini" onClick={() => setCollapsed({})}>Развернуть все</button>
@@ -387,9 +400,7 @@ export default function DefaultEstimate({ onBack }: { onBack: () => void }) {
   );
 }
 
-/* Выбор позиций сметы по умолчанию для заказа.
-   В режиме onPick отмечает строки расчёта (количество/цена придут из проекта);
-   в режиме onAdd добавляет произвольные строки с ручным количеством. */
+/* Выбор позиций сметы по умолчанию для заказа. */
 export function PositionsPicker({ open, onClose, onAdd, existing, picked, onPick }: {
   open: boolean; onClose: () => void; onAdd?: (rows: EstimateRow[]) => void; existing: string[];
   picked?: string[]; onPick?: (keys: string[]) => void;
@@ -401,10 +412,7 @@ export function PositionsPicker({ open, onClose, onAdd, existing, picked, onPick
   const [qty, setQty] = useState<Record<string, number>>({});
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
 
-  useEffect(() => {
-    if (open && onPick) setSel(Object.fromEntries((picked ?? []).map((k) => [k, true])));
-    if (open && !onPick) setSel({});
-  }, [open, onPick, picked]);
+  useEffectOnce(open, onPick, picked, setSel);
 
   const rows = useMemo(() => {
     const mats = materialCatalog(cfg).filter((n) => !cfg.hidden.includes('m:' + n)).map((n) => ({
@@ -461,26 +469,26 @@ export function PositionsPicker({ open, onClose, onAdd, existing, picked, onPick
         <div className="scroll tall">
           {groups.map((g) => {
             const list = rows.filter((r) => r.group === g);
-            const open = !collapsed[g];
+            const isOpen = !collapsed[g];
             return (
               <div key={g}>
-                <div className={'de-gh' + (open ? ' open' : '')} onClick={() => setCollapsed((s) => ({ ...s, [g]: !s[g] }))}>
+                <div className={'de-gh' + (isOpen ? ' open' : '')} onClick={() => setCollapsed((s) => ({ ...s, [g]: !s[g] }))}>
                   <span className="car">▶</span><b>{g}</b><span className="cnt">{list.length}</span>
                   <button className="btn mini" onClick={(e) => { e.stopPropagation(); setSel((s) => ({ ...s, ...Object.fromEntries(list.map((r) => [r.key, true])) })); }}>выбрать все</button>
                 </div>
-                {open && (
+                {isOpen && (
                   <table>
-                    <thead><tr><th style={{ width: 34 }}></th><th>Позиция</th><th style={{ width: 64 }}>Ед.</th><th style={{ width: 96 }}>Цена, ₽</th><th style={{ width: 90 }}>{onPick ? 'Кол-во' : 'Кол-во'}</th></tr></thead>
+                    <thead><tr><th style={{ width: 34 }}></th><th>Позиция</th><th style={{ width: 64 }}>Ед.</th><th style={{ width: 96 }}>Цена, ₽</th><th style={{ width: 90 }}>Кол-во</th></tr></thead>
                     <tbody>
                       {list.map((r) => (
                         <tr key={r.key}>
-                          <td><input type="checkbox" checked={!!sel[r.key]} onChange={(e) => setSel((s) => ({ ...s, [r.key]: e.target.checked }))} /></td>
+                          <td><input style={chkBox} type="checkbox" checked={!!sel[r.key]} onChange={(e) => setSel((s) => ({ ...s, [r.key]: e.target.checked }))} /></td>
                           <td>{r.name}{existing.includes(r.name) && <span className="pill ok" style={{ marginLeft: 6, padding: '1px 7px' }}>уже в заказе</span>}</td>
                           <td>{r.unit}</td>
                           <td className="num">{money(r.price)}</td>
                           <td>{onPick
                             ? <span className="muted">из проекта</span>
-                            : <input type="number" step="any" min={0} value={qty[r.key] ?? 1} onChange={(e) => setQty((s) => ({ ...s, [r.key]: Number(e.target.value) || 0 }))} />}</td>
+                            : <NumInput value={qty[r.key] ?? 1} min={0} step={0.5} onCommit={(v) => setQty((s) => ({ ...s, [r.key]: v }))} style={{ width: '100%' }} />}</td>
                         </tr>
                       ))}
                     </tbody>
@@ -493,4 +501,13 @@ export function PositionsPicker({ open, onClose, onAdd, existing, picked, onPick
       </div>
     </Dialog>
   );
+}
+
+/* Инициализация отметок при открытии (без лишних эффектов). */
+function useEffectOnce(open: boolean, onPick: ((k: string[]) => void) | undefined, picked: string[] | undefined, setSel: (fn: (s: Record<string, boolean>) => Record<string, boolean>) => void) {
+  const [prev, setPrev] = useState(false);
+  if (open !== prev) {
+    setPrev(open);
+    if (open) setSel(() => (onPick ? Object.fromEntries((picked ?? []).map((k) => [k, true])) : {}));
+  }
 }
