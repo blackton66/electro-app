@@ -89,6 +89,7 @@ const esc = (s: string) => String(s ?? '')
   .split('"').join('&quot;');
 
 /* Лёгкая разметка: **жирный**, *курсив*, _подчёркнутый_, # заголовок, ## подзаголовок. */
+const clean = (s: string) => String(s ?? '').split(CR).join('');
 const rich = (s: string) => esc(s)
   .replace(/\*\*([^*]+)\*\*/g, '<b>$1</b>')
   .replace(/\*([^*]+)\*/g, '<i>$1</i>')
@@ -99,7 +100,6 @@ const richBlock = (s: string) => {
   if (t.indexOf('# ') === 0) return '<span class="rl-h">' + rich(t.slice(2)) + '</span>';
   return rich(t);
 };
-/* Для Telegram/plain: разметка снимается, текст остаётся читаемым. */
 export const richToPlain = (s: string) => clean(s)
   .replace(/^#{1,2}\s+/gm, '')
   .replace(/\*\*([^*]+)\*\*/g, '$1')
@@ -109,7 +109,6 @@ export const richToPlain = (s: string) => clean(s)
 const nf = new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 2 });
 export const docMoney = (n: number) => nf.format(Math.round((Number(n) || 0) * 100) / 100);
 const rub = (n: number) => docMoney(n) + ' ₽';
-const clean = (s: string) => String(s ?? '').split(CR).join('');
 const textLines = (s: string) => clean(s).split(NL).map((x) => x.trim()).filter(Boolean);
 
 const HEX = '0123456789abcdefABCDEF';
@@ -180,8 +179,19 @@ function rowsHtml(list: (EstimateLine & { calcQty?: number })[], o: EstimateDocO
   ].join('')).map((r) => '<tr>' + r + '</tr>').join('');
 }
 
+/* Colgroup + table-layout:fixed (ниже в CSS) гарантируют, что таблица никогда
+   не вылезет за ширину листа ни на экране, ни в печати. */
 function tableHtml(title: string, list: (EstimateLine & { calcQty?: number })[], o: EstimateDocOptions, kind: Sec, chipLabel: string) {
   const subtotal = list.reduce((s, l) => s + (Number(l.sum) || 0), 0);
+  const colgroup = '<colgroup>' + [
+    '<col style="width:4%">',
+    '<col>',
+    '<col style="width:6%">',
+    o.showCalcQty ? '<col style="width:9%">' : '',
+    '<col style="width:9%">',
+    o.showUnitPrice ? '<col style="width:11%">' : '',
+    '<col style="width:11%">',
+  ].join('') + '</colgroup>';
   const head = [
     '<th class="idx" scope="col">№</th>',
     '<th class="nm" scope="col">Наименование</th>',
@@ -194,11 +204,10 @@ function tableHtml(title: string, list: (EstimateLine & { calcQty?: number })[],
   const footCols = 3 + (o.showCalcQty ? 1 : 0) + (o.showUnitPrice ? 1 : 0);
   return '<section class="sec sec-' + kind + '">'
     + '<div class="sec-h"><span class="chip">' + esc(chipLabel) + '</span><h2>' + esc(title) + '</h2><span class="sec-sum">' + rub(subtotal) + '</span></div>'
-    + '<table class="tbl"><thead><tr>' + head + '</tr></thead><tbody>' + rowsHtml(list, o) + '</tbody>'
+    + '<table class="tbl">' + colgroup + '<thead><tr>' + head + '</tr></thead><tbody>' + rowsHtml(list, o) + '</tbody>'
     + '<tfoot><tr><td colspan="' + footCols + '" class="ft-l">Итого по разделу · ' + list.length + ' поз.</td><td class="n ft-v">' + docMoney(subtotal) + '</td></tr></tfoot></table></section>';
 }
 
-/* Условия: строка с ведущим тире — подпункт (тире с отступом, без точки). */
 function termsHtml(text: string) {
   const list = textLines(text);
   if (!list.length) return '';
@@ -286,12 +295,12 @@ export function buildEstimateHtml(input: DocInput): string {
     '.chip{font-size:10.5px;font-weight:800;text-transform:uppercase;letter-spacing:.9px;padding:4px 10px;border-radius:20px;color:#fff;background:var(--a)}',
     '.sec-work .chip{background:#0c6e5f}.sec-other .chip{background:#1f6fb2}',
     '.sec-sum{font-size:13.5px;font-weight:800;font-variant-numeric:tabular-nums;color:var(--ad);background:var(--a08);border:1px solid var(--a18);padding:4px 11px;border-radius:20px}',
-    '.tbl{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}',
-    '.tbl th{background:var(--soft);color:var(--mut);font-size:10.5px;text-transform:uppercase;letter-spacing:.7px;text-align:left;padding:var(--pad);border-bottom:2px solid var(--a18);white-space:nowrap}',
-    '.tbl td{padding:var(--pad);border-bottom:1px solid var(--line);vertical-align:top}',
+    '.tbl{width:100%;border-collapse:collapse;table-layout:fixed;font-variant-numeric:tabular-nums}',
+    '.tbl th{background:var(--soft);color:var(--mut);font-size:10.5px;text-transform:uppercase;letter-spacing:.7px;text-align:left;padding:var(--pad);border-bottom:2px solid var(--a18);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}',
+    '.tbl td{padding:var(--pad);border-bottom:1px solid var(--line);vertical-align:top;overflow:hidden;text-overflow:ellipsis}',
     '.tbl tbody tr:nth-child(even){background:' + zebra + '}',
-    '.tbl .idx{width:34px;color:var(--mut)}.tbl .u{width:56px;color:var(--mut);white-space:nowrap}.tbl .n{text-align:right;white-space:nowrap}',
-    '.tbl .nm{font-weight:600}.tbl .dim{color:var(--mut)}.tbl .sum{font-weight:800}',
+    '.tbl .idx{color:var(--mut)}.tbl .u{color:var(--mut);white-space:nowrap}.tbl .n{text-align:right;white-space:nowrap}',
+    '.tbl .nm{font-weight:600;overflow-wrap:anywhere;white-space:normal}.tbl .dim{color:var(--mut)}.tbl .sum{font-weight:800}',
     '.tbl tfoot td{border-top:2px solid var(--a18);border-bottom:none;background:var(--a08);font-weight:800}',
     '.ft-l{text-align:right;color:var(--mut);font-weight:600;font-size:12px}.ft-v{text-align:right;color:var(--ad)}.empty{text-align:center;color:var(--mut);padding:18px}',
     '.totals{margin:' + gap + 'px 26px 0;border:1px solid var(--line);border-radius:12px;overflow:hidden}',
@@ -333,24 +342,6 @@ export function buildEstimateHtml(input: DocInput): string {
     '.terms{padding:12px 12px 0}.terms li{font-size:12.5px;margin-bottom:4px}.terms li.tl-sub{margin-left:12px}',
     '.sign{grid-template-columns:1fr;gap:14px;padding:12px 12px 0}',
     'footer{margin-top:12px;padding:10px 12px;font-size:10.5px}}',
-    /* Печать: внутренние отступы 10px + поля листа 12mm, переносы разрешены,
-       overflow:visible — ничего не обрезается и не растягивается на край листа. */
-    '@page{size:A4;margin:12mm}',
-    '@media print{:root{--fs:11px;--pad:4px 6px}body{background:#fff;padding:0}',
-    '.sheet{max-width:none;width:100%;border:none;border-radius:0;box-shadow:none;overflow:visible}',
-    '.head{padding:12px 10px;gap:12px}.brand{min-width:0}.meta{min-width:0}',
-    '.object>div{padding:7px 10px}',
-    '.intro{margin:8px 10px 0;padding:8px 10px}',
-    '.kpis{padding:8px 10px 0;gap:8px}.k-v{font-size:16px}.kpi-main .k-v{font-size:18px}',
-    '.sec{padding:9px 10px 0}.sec-h{margin-bottom:6px}.sec-h h2{font-size:12.5px;min-width:120px}',
-    '.tbl th{white-space:normal}.tbl td{white-space:normal}.tbl .nm{word-break:break-word}.tbl .n,.tbl .u{white-space:nowrap}',
-    '.totals{margin:9px 10px 0}.totals td{padding:5px 10px}.totals td.n{white-space:nowrap}',
-    '.grand{padding:9px 10px}.grand b{font-size:19px}',
-    '.terms{padding:9px 10px 0}',
-    '.sign{padding:9px 10px 0;gap:14px}.sign .line{margin-top:16px}',
-    'footer{margin-top:9px;padding:8px 10px;background:transparent}',
-    '.head,.kpi,.chip,.grand,.tbl th,.totals,.sec-sum{-webkit-print-color-adjust:exact;print-color-adjust:exact}',
-    '.tbl thead{display:table-header-group}.tbl tr,.kpi,.totals,.sign{break-inside:avoid}}',
   ].join('');
 
   const kpis = o.showKpis
@@ -358,7 +349,7 @@ export function buildEstimateHtml(input: DocInput): string {
       + '<div class="kpi"><span class="k-l">Материалы</span><b class="k-v">' + rub(t.mat) + '</b><span class="k-s">' + mats.length + ' позиций</span></div>'
       + '<div class="kpi"><span class="k-l">Работы</span><b class="k-v">' + rub(t.work) + '</b><span class="k-s">' + works.length + ' позиций</span></div>'
       + (otherSum ? '<div class="kpi"><span class="k-l">Прочее</span><b class="k-v">' + rub(otherSum) + '</b><span class="k-s">' + others.length + ' позиций</span></div>' : '')
-      + '<div class="kpi kpi-main"><span class="k-l">Итого</span><b class="k-v">' + rub(t.grand) + '</b><span class="k-s">' + (t.discount ? 'со скидкой ' + docMoney(o.discountPercent) + '%' : 'к оплате по смете') + '</span></div>'
+      + '<div class="kpi kpi-main"><span class="k-l">Итого по смете</span><b class="k-v">' + rub(t.grand) + '</b><span class="k-s">' + (t.discount ? 'со скидкой ' + docMoney(o.discountPercent) + '%' : 'к оплате по смете') + '</span></div>'
       + '</section>'
     : '';
 

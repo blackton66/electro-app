@@ -53,12 +53,27 @@ const EW_CSS = `
 .ew-card::before{content:"";position:absolute;left:0;top:0;bottom:0;width:3px;background:linear-gradient(180deg,#c2622c,#f5b83d,#0c6e5f)}
 .ew-card>h4{margin:0 0 10px;font-size:11px;letter-spacing:.9px;text-transform:uppercase;color:#c2622c;display:flex;gap:8px;align-items:center}
 .ew-card>h4 .n{margin-left:auto;background:#f1e9db;border-radius:20px;padding:1px 9px;font-size:10.5px;color:#6f6455}
+@page{size:A4 portrait;margin:12mm}
+/* Внутренняя печать: рабочие контролы превращаются в plain-текст, лишнее скрыто. */
 @media print{
   body *{visibility:hidden !important}
   .ew-page,.ew-page *{visibility:visible !important}
   .ew-page{position:absolute !important;inset:0;background:#fff}
   .ew-top,.no-print{display:none !important}
   .ew-body{overflow:visible !important;padding:0}
+  .ew-page input,.ew-page select{border:none !important;background:transparent !important;box-shadow:none !important;padding:0 !important;border-radius:0 !important;font-weight:600;color:#000;width:auto !important;max-width:none !important}
+  .ew-page .btn{display:none !important}
+  .ew-page .chip{display:none !important}
+  .ew-page .ew-card{border:none !important;padding:0 !important;margin:0 0 14px !important;box-shadow:none !important;background:#fff !important}
+  .ew-page .ew-card::before{display:none !important}
+  .ew-page .ew-card>h4{color:#000 !important;border-bottom:1px solid #bbb;padding-bottom:4px}
+  .ew-page .ew-card>h4 .n{background:none;color:#444}
+  .ew-page .row,.ew-page .muted,.ew-page .form-row{display:none !important}
+  .ew-page table{font-size:11px !important}
+  .ew-page .table th,.ew-page .table td{padding:4px 6px !important}
+  .ew-page tr{break-inside:avoid}
+  .ew-page .table thead{display:table-header-group}
+  .ew-page div[style]{box-shadow:none !important}
 }
 `;
 
@@ -148,7 +163,6 @@ export default function EstimateWindow({ onBack }: { onBack: () => void }) {
   const unhideLocal = (key: string) => setEst({ hidden: (local.hidden ?? []).filter((k) => k !== key) });
   const removePicked = (key: string) => setEst({ picked: picked.filter((k) => k !== key) });
   const setPicked = (keys: string[]) => setEst({ picked: keys });
-  /* Точечное исключение избранной (★) строки из этого заказа и возврат обратно. */
   const excludeKey = (key: string) => setEst({ exclude: [...new Set([...(local.exclude ?? []), key])] });
   const returnKey = (key: string) => setEst({ exclude: (local.exclude ?? []).filter((k) => k !== key) });
   const addCommon = () =>
@@ -336,7 +350,7 @@ export default function EstimateWindow({ onBack }: { onBack: () => void }) {
               <input type="number" step="1" value={local.roundQty ?? ''} placeholder={String(cfg.roundQty)} onChange={(e) => setEst({ roundQty: e.target.value === '' ? undefined : Number(e.target.value) })} />
             </label>
           </div>
-          <div className="muted" style={{ marginTop: 8 }}>Пример округления: 133 м при шаге {eff.roundQty || 0} → {roundUp(133, eff.roundQty)} м. НДС начисляется на материалы+наценку+работы+прочее. Избранную (★) строку можно убрать из этого заказа кнопкой «убрать» — она попадёт в список исключений ниже.</div>
+          <div className="muted" style={{ marginTop: 8 }}>Пример округления: 133 м при шаге {eff.roundQty || 0} → {roundUp(133, eff.roundQty)} м. НДС начисляется на материалы+наценку+работы+прочее.</div>
           {hiddenLocal.length > 0 && (
             <div style={{ marginTop: 10 }}>
               <div className="tool-caption">Скрытые строки заказа</div>

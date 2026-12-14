@@ -3,10 +3,40 @@ import { buildEstimateHtml, DEFAULT_DOC_OPTIONS, docFileName, docMoney, docTotal
 import { tgMessage, useTelegram, type EstimateLine, type EstimateTotalsView } from '../state/telegram';
 import SendComposer from './SendDialog';
 
-/* Чекбокс в одну строку: класс check (конвенция index.css) + inline row-direction. */
 const chkLabel: React.CSSProperties = { display: 'flex', flexDirection: 'row', alignItems: 'center', gap: 8, justifyContent: 'flex-start', textAlign: 'left', cursor: 'pointer', fontSize: 12.5, color: '#2b2620', margin: '4px 0', lineHeight: 1.3, fontWeight: 500 };
 const chkBox: React.CSSProperties = { width: 15, height: 15, flex: '0 0 15px', margin: 0, accentColor: '#c2622c', cursor: 'pointer', display: 'inline-block' };
 const RICH_HINT = 'Формат: **жирный**, *курсив*, _подчёркнутый_, # заголовок, ## подзаголовок; строка с тире в начале — подпункт.';
+
+/* Печатный слой для окна печати: внутренние поля листа не зависят от @page
+   (sheet padding 6mm), таблицы fixed-layout не вылезают, строки/итоги не рвутся. */
+const PRINT_EXTRA = [
+  '<style>',
+  '@page{size:A4 portrait;margin:10mm}',
+  '@media print{',
+  ':root{--fs:11.5px;--pad:4px 6px}',
+  'html,body{height:auto !important;background:#fff}',
+  'body{padding:0 !important}',
+  '.sheet{max-width:none;width:auto;margin:0;padding:0 6mm;border:none;border-radius:0;box-shadow:none;overflow:visible !important}',
+  '.head{padding:14px 0;border-radius:0}',
+  '.object>div{padding:8px 0}',
+  '.intro{margin:10px 0 0}',
+  '.kpis{padding:10px 0 0;gap:8px}',
+  '.sec{padding:11px 0 0}',
+  '.totals{margin:11px 0 0}',
+  '.terms{padding:11px 0 0}',
+  '.sign{padding:11px 0 0;gap:16px}',
+  'footer{margin-top:11px;padding:9px 0;background:transparent}',
+  '.tbl{table-layout:fixed !important}',
+  '.tbl th{white-space:normal}',
+  '.tbl .nm{overflow-wrap:anywhere;white-space:normal}',
+  '.tbl .n,.tbl .u{white-space:nowrap}',
+  '.tbl tr,.kpi,.totals,.sign,.grand{break-inside:avoid}',
+  '.tbl thead{display:table-header-group}',
+  '.tbl tfoot{display:table-footer-group}',
+  '.head,.kpi,.chip,.grand,.tbl th,.totals,.sec-sum{-webkit-print-color-adjust:exact;print-color-adjust:exact}',
+  '}',
+  '</style>',
+].join('');
 
 const CSS = `
 .ep-scrim{position:fixed;inset:0;z-index:170;display:grid;place-items:center;padding:14px;background:radial-gradient(900px 520px at 20% 6%,rgba(194,98,44,.3),transparent 62%),radial-gradient(760px 460px at 86% 94%,rgba(12,110,95,.26),transparent 60%),rgba(20,16,12,.66);backdrop-filter:blur(5px);animation:epIn .18s ease}
@@ -136,9 +166,21 @@ export default function EstimatePreview({ open, onClose, project, address, lines
     setNote('HTML сохранён');
   };
   const print = () => {
-    const w = frameRef.current?.contentWindow;
-    if (!w) { setNote('Печать недоступна: обновите предпросмотр'); return; }
-    w.focus(); w.print();
+    const doc = html.replace('</head>', PRINT_EXTRA + '</head>');
+    const w = window.open('', '_blank');
+    if (!w) {
+      const iw = frameRef.current?.contentWindow;
+      if (iw) { iw.focus(); iw.print(); setNote('Браузер заблокировал окно печати — напечатали из предпросмотра'); }
+      else setNote('Печать недоступна: разрешите всплывающие окна для этого сайта');
+      return;
+    }
+    w.document.open();
+    w.document.write(doc);
+    w.document.close();
+    const run = () => { w.focus(); w.print(); };
+    if (w.document.readyState === 'complete') setTimeout(run, 300);
+    else w.onload = () => setTimeout(run, 300);
+    setNote('Открыто окно печати: A4, поля листа + внутренние 6 мм, таблицы не вылезают');
   };
   const copy = async () => {
     try { await navigator.clipboard.writeText(html); setNote('HTML скопирован в буфер'); }
@@ -290,7 +332,7 @@ export default function EstimatePreview({ open, onClose, project, address, lines
         </div>
 
         <div className="ep-f">
-          <span className="note">{note || 'Документ самодостаточный: открывается офлайн, на телефоне таблицы сжимаются в компактные карточки, печать настроена под A4 с полями. Отправка: файл сверху, текст подписью — одно сообщение.'}</span>
+          <span className="note">{note || 'Печать открывает отдельное окно: A4 с полями, внутренний gutter 6 мм у листа, таблицы с фиксированной раскладкой колонок — документ печатается многостранично без обрезки краёв.'}</span>
           <button className="btn" onClick={() => void copy()}>Копировать HTML</button>
           <button className="btn" onClick={download}>Скачать HTML</button>
           <button className="btn bl" onClick={print} disabled={tab !== 'doc'}>Печать / PDF</button>

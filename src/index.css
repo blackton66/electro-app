@@ -16,6 +16,8 @@ body {
     repeating-linear-gradient(90deg, rgba(27, 36, 48, .025) 0 1px, transparent 1px 40px);
   background-attachment: fixed;
 }
+/* Поля листа для всех окон печати приложения (расчёты, смета, диалоги). */
+@page { size: A4; margin: 14mm 12mm; }
 *::-webkit-scrollbar { width: 11px; height: 11px; }
 *::-webkit-scrollbar-track { background: var(--paper2); }
 *::-webkit-scrollbar-thumb { background: var(--line2); border-radius: 7px; border: 2px solid var(--paper2); }
@@ -135,5 +137,10 @@ input[type=range] { padding: 0; border: none; accent-color: var(--copper); }
   .topbar, .btn, .plan-controls, .toast { display: none !important; }
   body { background: #fff; }
   .card { box-shadow: none; break-inside: avoid; }
-  .calc-body { overflow: visible; max-width: none; }
+  .calc-body { overflow: visible; max-width: none; padding: 0; }
+  .table th, .table td { padding: 5px 7px; font-size: 11.5px; }
+  .table tr { break-inside: avoid; }
+  .table thead { display: table-header-group; }
+  .stats { gap: 8px; }
+  .stat b { font-size: 18px; }
 }
