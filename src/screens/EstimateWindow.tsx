@@ -83,7 +83,8 @@ export default function EstimateWindow({ onBack }: { onBack: () => void }) {
   const picked = local.picked ?? [];
   const project = current?.name ?? 'Проект';
   const address = current?.address ?? '';
-  const tgLines: EstimateLine[] = lines.map((l) => ({ section: secLabel(l.section), name: l.name, unit: l.unit, qty: l.qty, price: l.price, sum: l.sum }));
+  /* В документ и сообщение передаём факт (qty) и план (calcQty) раздельно. */
+  const tgLines: (EstimateLine & { calcQty?: number })[] = lines.map((l) => ({ section: secLabel(l.section), name: l.name, unit: l.unit, qty: l.qty, price: l.price, sum: l.sum, calcQty: l.calcQty }));
 
   if (!data) return null;
 
@@ -132,7 +133,7 @@ export default function EstimateWindow({ onBack }: { onBack: () => void }) {
   const autoRowCount = lines.filter((l) => !l.custom && !isInputLine(l.key)).length;
 
   const exportEstimate = () => saveFile('estimate.csv', csv([
-    ['Раздел', 'Наименование', 'Ед.', 'Расчёт', 'К оплате', 'Цена', 'Сумма', 'Источник цены'],
+    ['Раздел', 'Наименование', 'Ед.', 'Расчёт (план)', 'Факт', 'Цена', 'Сумма', 'Источник цены'],
     ...lines.map((l) => [secLabel(l.section), l.name, l.unit, l.calcQty, l.qty, l.price, Math.round(l.sum), srcLabel(l.priceSrc)]),
     ['ИТОГО', 'Материалы', '', '', '', '', Math.round(totals.mat), ''],
     ['ИТОГО', 'Наценка', '', '', '', '', Math.round(totals.markup), ''],
@@ -179,8 +180,8 @@ export default function EstimateWindow({ onBack }: { onBack: () => void }) {
             <td>{l.unit}</td>
             <td className="muted">{l.calcQty}</td>
             <td>
-              <input style={inp} type="number" step="any" value={l.qty} onChange={(e) => setKey(buyField, rawKey, Number(e.target.value) || 0)} />
-              {l.qtySrc === 'local' && <button className="btn mini" title="Вернуть количество из расчёта проекта" onClick={() => dropKey(buyField, rawKey)}>↺</button>}
+              <input style={inp} type="number" step="any" title="Факт: количество, которое войдёт в смету заказчику; по умолчанию равно расчёту с округлением" value={l.qty} onChange={(e) => setKey(buyField, rawKey, Number(e.target.value) || 0)} />
+              {l.qtySrc === 'local' && <button className="btn mini" title="Вернуть факт к расчёту проекта" onClick={() => dropKey(buyField, rawKey)}>↺</button>}
             </td>
             <td>
               <input style={inp} type="number" step="any" value={l.price} onChange={(e) => setKey(priceField, rawKey, Number(e.target.value) || 0)} />
@@ -292,11 +293,11 @@ export default function EstimateWindow({ onBack }: { onBack: () => void }) {
           <h4>Смета: материалы<span className="n">{money(totals.mat)} ₽</span></h4>
           <div className="row no-print" style={{ marginBottom: 8 }}>
             <button className="btn mini" onClick={() => setPickOpen(true)}>Выбрать из сметы по умолчанию</button>
-            <span className="muted">Количество и цена тянутся из проекта; правка создаёт переопределение заказа, ↺ / × возвращают проектные значения.</span>
+            <span className="muted">«Расчёт (план)» — объём по проекту; «Факт» — количество к оплате и в документ заказчику (по умолчанию равен плану с округлением); ↺ возвращает факт к плану, × — цену к базовой.</span>
           </div>
           <div style={{ overflowX: 'auto' }}>
             <table className="table">
-              <thead><tr><th>Материал</th><th>Ед.</th><th>Расчёт</th><th>К оплате</th><th>Цена, ₽</th><th>Сумма, ₽</th><th className="no-print" /></tr></thead>
+              <thead><tr><th>Материал</th><th>Ед.</th><th>Расчёт (план)</th><th>Факт</th><th>Цена, ₽</th><th>Сумма, ₽</th><th className="no-print" /></tr></thead>
               <tbody>
                 {renderAutoRows('mat')}
                 <tr><td colSpan={5}><b>Материалы</b></td><td><b>{money(totals.mat)}</b></td><td className="no-print" /></tr>
@@ -310,11 +311,11 @@ export default function EstimateWindow({ onBack }: { onBack: () => void }) {
           <h4>Смета: работы<span className="n">{money(totals.work)} ₽</span></h4>
           <div className="row no-print" style={{ marginBottom: 8 }}>
             <button className="btn mini" onClick={() => setPickOpen(true)}>Выбрать из сметы по умолчанию</button>
-            <span className="muted">Прокладка кабеля = план + опуски одной строкой по сечению; штробление и заделка — отдельные строки с проектным объёмом.</span>
+            <span className="muted">Прокладка кабеля = план + опуски одной строкой по сечению; штробление и заделка — отдельные строки с проектным объёмом; «Факт» уходит в документ заказчику.</span>
           </div>
           <div style={{ overflowX: 'auto' }}>
             <table className="table">
-              <thead><tr><th>Работа</th><th>Ед.</th><th>Объём</th><th>К оплате</th><th>Цена, ₽</th><th>Сумма, ₽</th><th className="no-print" /></tr></thead>
+              <thead><tr><th>Работа</th><th>Ед.</th><th>Объём (план)</th><th>Факт</th><th>Цена, ₽</th><th>Сумма, ₽</th><th className="no-print" /></tr></thead>
               <tbody>
                 {renderAutoRows('work')}
                 {totals.laborAdj !== 0 && <tr><td colSpan={5}>Коэффициент работ ×{eff.laborK.toFixed(2)}</td><td>{money(totals.laborAdj)}</td><td className="no-print" /></tr>}
@@ -333,7 +334,7 @@ export default function EstimateWindow({ onBack }: { onBack: () => void }) {
           </div>
           <div style={{ overflowX: 'auto' }}>
             <table className="table">
-              <thead><tr><th>Наименование</th><th>Ед.</th><th>Кол-во</th><th>Цена, ₽</th><th>Сумма, ₽</th><th className="no-print" /></tr></thead>
+              <thead><tr><th>Наименование</th><th>Ед.</th><th>Кол-во (факт)</th><th>Цена, ₽</th><th>Сумма, ₽</th><th className="no-print" /></tr></thead>
               <tbody>
                 {otherLines.map((l) => (
                   <tr key={l.key} style={{ background: l.globalRow ? '#fdf9f2' : '#f3f8fd' }}>
@@ -364,8 +365,8 @@ export default function EstimateWindow({ onBack }: { onBack: () => void }) {
         <div className="ew-card no-print">
           <h4>Документ и отправка заказчику<span className="n">{tg.recipients.length} получателей</span></h4>
           <div className="muted" style={{ marginBottom: 9 }}>
+            В документ и сообщение попадают факты: количество из колонки «Факт» и цены с учётом переопределений заказа.
             Оформление документа (шапка, логотип, акцент, разделы, условия, скидка, подпись) настраивается в окне предпросмотра и запоминается.
-            Общие строки попадают в документ отдельным разделом «Прочее».
           </div>
           <div className="row" style={{ marginBottom: 10 }}>
             <button className="btn pri" onClick={() => setPreviewOpen(true)}>Открыть предпросмотр документа</button>

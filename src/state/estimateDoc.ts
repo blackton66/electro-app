@@ -146,27 +146,28 @@ const sectionOf = (s: string): Sec => {
   return 'other';
 };
 
-function rowsHtml(list: EstimateLine[], o: EstimateDocOptions) {
+/* Строка документа: количество всегда берётся из факта (qty); план (calcQty) — опциональная колонка. */
+function rowsHtml(list: (EstimateLine & { calcQty?: number })[], o: EstimateDocOptions) {
   const cols = 5 + (o.showUnitPrice ? 1 : 0) + (o.showCalcQty ? 1 : 0);
   if (!list.length) return '<tr><td class="empty" colspan="' + cols + '">Позиции не выбраны</td></tr>';
   return list.map((l, i) => [
     '<td class="idx" data-l="№">' + (i + 1) + '</td>',
     '<td class="nm" data-l="Наименование">' + esc(l.name) + '</td>',
     '<td class="u" data-l="Ед.">' + esc(l.unit) + '</td>',
-    o.showCalcQty ? '<td class="n dim" data-l="Расчёт">' + docMoney(l.qty) + '</td>' : '',
+    o.showCalcQty ? '<td class="n dim" data-l="Расчёт (план)">' + docMoney(l.calcQty ?? l.qty) + '</td>' : '',
     '<td class="n" data-l="Кол-во">' + docMoney(l.qty) + '</td>',
     o.showUnitPrice ? '<td class="n" data-l="Цена">' + docMoney(l.price) + '</td>' : '',
     '<td class="n sum" data-l="Сумма">' + docMoney(l.sum) + '</td>',
   ].join('')).map((r) => '<tr>' + r + '</tr>').join('');
 }
 
-function tableHtml(title: string, list: EstimateLine[], o: EstimateDocOptions, kind: Sec, chipLabel: string) {
+function tableHtml(title: string, list: (EstimateLine & { calcQty?: number })[], o: EstimateDocOptions, kind: Sec, chipLabel: string) {
   const subtotal = list.reduce((s, l) => s + (Number(l.sum) || 0), 0);
   const head = [
     '<th class="idx" scope="col">№</th>',
     '<th class="nm" scope="col">Наименование</th>',
     '<th class="u" scope="col">Ед.</th>',
-    o.showCalcQty ? '<th class="n" scope="col">Расчёт</th>' : '',
+    o.showCalcQty ? '<th class="n" scope="col">Расчёт (план)</th>' : '',
     '<th class="n" scope="col">Кол-во</th>',
     o.showUnitPrice ? '<th class="n" scope="col">Цена, ₽</th>' : '',
     '<th class="n" scope="col">Сумма, ₽</th>',
@@ -178,7 +179,7 @@ function tableHtml(title: string, list: EstimateLine[], o: EstimateDocOptions, k
     + '<tfoot><tr><td colspan="' + footCols + '" class="ft-l">Итого по разделу · ' + list.length + ' поз.</td><td class="n ft-v">' + docMoney(subtotal) + '</td></tr></tfoot></table></section>';
 }
 
-export interface DocInput { project: string; address: string; lines: EstimateLine[]; totals: EstimateTotalsView & { other?: number }; options: EstimateDocOptions; }
+export interface DocInput { project: string; address: string; lines: (EstimateLine & { calcQty?: number })[]; totals: EstimateTotalsView & { other?: number }; options: EstimateDocOptions; }
 
 export function buildEstimateHtml(input: DocInput): string {
   const project = input.project;
