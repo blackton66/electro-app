@@ -236,8 +236,9 @@ export default function EstimateWindow({ onBack }: { onBack: () => void }) {
               <input type="number" min={0} step="0.5" value={local.inputM ?? 0} onChange={(e) => setEst({ inputM: Math.max(0, Number(e.target.value) || 0) })} />
             </label>
             <span className="muted">
-              Линию ввода нельзя нарисовать в проекте, поэтому длина задаётся здесь вручную. При длине &gt; 0 в смету добавляются две строки:
-              прокладка вводного кабеля 6 мм² и кабель вводной ВВГнг(А)-LS 3×6. 0 — ввод не учитывается.
+              При длине &gt; 0 в смету попадают: работа «Прокладка вводного кабеля 6 мм² (подъездный щит → квартирный)» и метраж кабеля,
+              добавленный к материалу ВВГнг(А)-LS 3×6. Обе позиции — обычные строки сметы по умолчанию: их цена, имя, группа и ★
+              настраиваются один раз там («Работы» и «Материалы»), здесь меняется только длина и, при необходимости, факт заказа.
             </span>
           </div>
         </div>
@@ -293,7 +294,7 @@ export default function EstimateWindow({ onBack }: { onBack: () => void }) {
           <h4>Смета: материалы<span className="n">{money(totals.mat)} ₽</span></h4>
           <div className="row no-print" style={{ marginBottom: 8 }}>
             <button className="btn mini" onClick={() => setPickOpen(true)}>Выбрать из сметы по умолчанию</button>
-            <span className="muted">«Расчёт (план)» — объём по проекту; «Факт» — количество к оплате и в документ заказчику (по умолчанию равен плану с округлением); ↺ возвращает факт к плану, × — цену к базовой.</span>
+            <span className="muted">«Расчёт (план)» — объём по проекту (включая вводной кабель для 3×6); «Факт» — количество к оплате и в документ заказчику; ↺ возвращает факт к плану, × — цену к базовой.</span>
           </div>
           <div style={{ overflowX: 'auto' }}>
             <table className="table">
@@ -311,7 +312,7 @@ export default function EstimateWindow({ onBack }: { onBack: () => void }) {
           <h4>Смета: работы<span className="n">{money(totals.work)} ₽</span></h4>
           <div className="row no-print" style={{ marginBottom: 8 }}>
             <button className="btn mini" onClick={() => setPickOpen(true)}>Выбрать из сметы по умолчанию</button>
-            <span className="muted">Прокладка кабеля = план + опуски одной строкой по сечению; штробление и заделка — отдельные строки с проектным объёмом; «Факт» уходит в документ заказчику.</span>
+            <span className="muted">Прокладка кабеля = план + опуски одной строкой по сечению; штробление и заделка — отдельные строки; ввод — строка каталога W-INPUT с длиной из блока выше; «Факт» уходит в документ заказчику.</span>
           </div>
           <div style={{ overflowX: 'auto' }}>
             <table className="table">
@@ -365,7 +366,7 @@ export default function EstimateWindow({ onBack }: { onBack: () => void }) {
         <div className="ew-card no-print">
           <h4>Документ и отправка заказчику<span className="n">{tg.recipients.length} получателей</span></h4>
           <div className="muted" style={{ marginBottom: 9 }}>
-            В документ и сообщение попадают факты: количество из колонки «Факт» и цены с учётом переопределений заказа.
+            В документ и сообщение попадают факты: количество из колонки «Факт» и цены с учётом переопределений заказа и переименований сметы по умолчанию.
             Оформление документа (шапка, логотип, акцент, разделы, условия, скидка, подпись) настраивается в окне предпросмотра и запоминается.
           </div>
           <div className="row" style={{ marginBottom: 10 }}>

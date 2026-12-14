@@ -43,6 +43,9 @@ export const WORK_CATALOG: { code: string; name: string; unit: string; price: nu
   { code: 'W-CAB-6', name: 'Прокладка кабеля от 6 мм² (план + опуски)', unit: 'м', price: 100 },
   { code: 'W-SHTROB', name: 'Штробление стен под опуски', unit: 'м', price: 350 },
   { code: 'W-ZADEL', name: 'Заделка штроб', unit: 'м', price: 150 },
+  /* Работа ввода: полноценная позиция каталога — цена/имя/группа/★ настраиваются
+     в смете по умолчанию один раз; количество берётся из estimate.inputM. */
+  { code: 'W-INPUT', name: 'Прокладка вводного кабеля 6 мм² (подъездный щит → квартирный)', unit: 'м', price: 100 },
   { code: 'W-BOX-MNT', name: 'Монтаж распаячной коробки', unit: 'шт', price: 250 },
   { code: 'W-WELD', name: 'Сварка стыков жил в коробках и блоках', unit: 'шт', price: 35 },
   { code: 'W-POD', name: 'Установка подрозетника (лунка)', unit: 'шт', price: 120 },
@@ -59,10 +62,7 @@ export const INPUT_WORK_NAME = 'Прокладка вводного кабеля
 export const INPUT_MAT_KEY = 'm:INPUT-CABLE';
 export const INPUT_MAT_NAME = 'Кабель вводной ВВГнг(А)-LS 3×6';
 export const INPUT_MAT_BASE = 'ВВГнг(А)-LS 3×6';
-export const DEFAULT_WORK_PRICES: Record<string, number> = {
-  ...Object.fromEntries(WORK_CATALOG.map((w) => [w.code, w.price])),
-  [INPUT_WORK_CODE]: 100,
-};
+export const DEFAULT_WORK_PRICES: Record<string, number> = Object.fromEntries(WORK_CATALOG.map((w) => [w.code, w.price]));
 
 export const cableSec = (cable: string): number => {
   const tail = cable.split('×')[1] ?? cable.split('x')[1] ?? cable.split('х')[1] ?? '';
@@ -83,6 +83,7 @@ export function buildWorks(data: PlanData, calcs: CircuitCalc[], extra: ExtraWor
   const q: Record<string, number> = {
     'W-CAB-WEAK': mWeak, 'W-CAB-CEIL': m25, 'W-CAB-4': m4, 'W-CAB-6': m6,
     'W-SHTROB': c.chaseM, 'W-ZADEL': c.chaseM,
+    'W-INPUT': Math.max(0, data.estimate?.inputM ?? 0),
     'W-BOX-MNT': c.boxes, 'W-WELD': c.welds,
     'W-POD': c.holes, 'W-SOCK': c.sock, 'W-SW': c.swm, 'W-WEAK': c.weak,
     'W-LIGHT': c.lights, 'W-BRA': c.bras, 'W-PANEL': 1, 'W-LINE': c.lines,
@@ -154,20 +155,38 @@ export const isInputLine = (key: string) => key === 'w:' + INPUT_WORK_CODE || ke
 export function buildEstimate(data: PlanData, calcs: CircuitCalc[], eff: Effective): { lines: EstLine[]; totals: EstTotals } {
   const lines: EstLine[] = [];
   const disp = (key: string, base: string) => { const r = eff.renames[key]; return r && r.trim() ? r : base; };
+  const inputM = Math.max(0, data.estimate?.inputM ?? 0);
   for (const m of buildMaterials(data, calcs)) {
     const key = 'm:' + m.name;
     if (eff.hidden.includes(key)) continue;
+    /* Метраж вводного кабеля прибавляется к материалу 3×6 под его каталожным ключом:
+       переименование и цена из сметы по умолчанию применяются автоматически. */
+    const addIn = m.name === INPUT_MAT_BASE ? inputM : 0;
+    const calcQty = m.qty + addIn;
     const ov = eff.buy[m.name];
-    const qty = ov ?? roundUp(m.qty, eff.roundQty);
+    const qty = ov ?? roundUp(calcQty, eff.roundQty);
     const price = eff.prices[m.name] ?? 0;
     lines.push({
-      key, section: 'mat', name: disp(key, m.name), baseName: m.name, unit: m.unit, calcQty: m.qty, qty, price, sum: qty * price,
+      key, section: 'mat', name: disp(key, m.name), baseName: m.name, unit: m.unit, calcQty, qty, price, sum: qty * price,
       priceSrc: eff.priceSrc[m.name] ?? 'default', qtySrc: ov === undefined ? 'calc' : (eff.buySrc[m.name] ?? 'global'), custom: false, globalRow: false, renamed: !!eff.renames[key],
+    });
+  }
+  /* Если в расчёте проекта кабеля 3×6 нет, а ввод задан — создаём строку под тем же каталожным ключом. */
+  if (inputM > 0 && !eff.hidden.includes('m:' + INPUT_MAT_BASE) && !lines.some((l) => l.key === 'm:' + INPUT_MAT_BASE)) {
+    const key = 'm:' + INPUT_MAT_BASE;
+    const ov = eff.buy[INPUT_MAT_BASE];
+    const qty = ov ?? roundUp(inputM, eff.roundQty);
+    const price = eff.prices[INPUT_MAT_BASE] ?? DEFAULT_MATERIAL_PRICES[INPUT_MAT_BASE] ?? 0;
+    lines.push({
+      key, section: 'mat', name: disp(key, INPUT_MAT_BASE), baseName: INPUT_MAT_BASE, unit: 'м', calcQty: inputM, qty, price, sum: qty * price,
+      priceSrc: eff.priceSrc[INPUT_MAT_BASE] ?? 'default', qtySrc: ov === undefined ? 'calc' : (eff.buySrc[INPUT_MAT_BASE] ?? 'global'), custom: false, globalRow: false, renamed: !!eff.renames[key],
     });
   }
   for (const w of buildWorks(data, calcs, eff.extraWorks)) {
     const key = 'w:' + w.code;
     if (eff.hidden.includes(key)) continue;
+    /* Нулевая строка ввода без ручного переопределения не показывается. */
+    if (w.code === INPUT_WORK_CODE && w.qty === 0 && eff.workBuy[INPUT_WORK_CODE] === undefined) continue;
     const ov = eff.workBuy[w.code];
     const qty = ov ?? roundUp(w.qty, eff.roundQty);
     const price = eff.workPrices[w.code] ?? 0;
@@ -176,25 +195,7 @@ export function buildEstimate(data: PlanData, calcs: CircuitCalc[], eff: Effecti
       priceSrc: eff.workPriceSrc[w.code] ?? 'default', qtySrc: ov === undefined ? 'calc' : (eff.workBuySrc[w.code] ?? 'global'), custom: false, globalRow: false, renamed: !!eff.renames[key],
     });
   }
-  const inputM = Math.max(0, data.estimate?.inputM ?? 0);
-  if (inputM > 0) {
-    const wKey = 'w:' + INPUT_WORK_CODE;
-    const wOv = eff.workBuy[INPUT_WORK_CODE];
-    const wQty = wOv ?? roundUp(inputM, eff.roundQty);
-    const wPrice = eff.workPrices[INPUT_WORK_CODE] ?? DEFAULT_WORK_PRICES[INPUT_WORK_CODE];
-    lines.push({
-      key: wKey, section: 'work', name: disp(wKey, INPUT_WORK_NAME), baseName: INPUT_WORK_NAME, unit: 'м', calcQty: inputM, qty: wQty, price: wPrice, sum: wQty * wPrice,
-      priceSrc: eff.workPriceSrc[INPUT_WORK_CODE] ?? 'default', qtySrc: wOv === undefined ? 'calc' : (eff.workBuySrc[INPUT_WORK_CODE] ?? 'global'), custom: false, globalRow: false, renamed: !!eff.renames[wKey],
-    });
-    const mOv = eff.buy['INPUT-CABLE'];
-    const mQty = mOv ?? roundUp(inputM, eff.roundQty);
-    const mPrice = eff.prices[INPUT_MAT_BASE] ?? DEFAULT_MATERIAL_PRICES[INPUT_MAT_BASE] ?? 0;
-    lines.push({
-      key: INPUT_MAT_KEY, section: 'mat', name: disp(INPUT_MAT_KEY, INPUT_MAT_NAME), baseName: INPUT_MAT_BASE, unit: 'м', calcQty: inputM, qty: mQty, price: mPrice, sum: mQty * mPrice,
-      priceSrc: eff.priceSrc[INPUT_MAT_BASE] ?? 'default', qtySrc: mOv === undefined ? 'calc' : (eff.buySrc['INPUT-CABLE'] ?? 'global'), custom: false, globalRow: false, renamed: !!eff.renames[INPUT_MAT_KEY],
-    });
-  }
-  /* Общие строки (транспортные, накладные, комплекты и т.п.) — обособленный раздел 'other'. */
+  /* Общие строки (транспортные, накладные, комплекты) — обособленный раздел 'other'. */
   const pushCustom = (r: EstimateRow, globalRow: boolean) => {
     const key = 'c:' + r.id;
     if (eff.hidden.includes(key)) return;
@@ -222,7 +223,12 @@ export function composeEstimate(data: PlanData, calcs: CircuitCalc[], eff: Effec
   const manual = data.estimate?.manual !== false;
   const picked = new Set(data.estimate?.picked ?? []);
   const fav = new Set(eff.favorites);
-  const lines = full.lines.filter((l) => (l.custom || isInputLine(l.key) ? true : manual ? (picked.has(l.key) || fav.has(l.key)) : true));
+  const inputM = Math.max(0, data.estimate?.inputM ?? 0);
+  const inputMatKey = 'm:' + INPUT_MAT_BASE;
+  /* Строки ввода (работа W-INPUT и материал 3×6 с прибавленным вводом) присутствуют
+     в составе всегда, пока задана длина ввода, независимо от ручного выбора. */
+  const lines = full.lines.filter((l) =>
+    (l.custom || isInputLine(l.key) || (inputM > 0 && l.key === inputMatKey) ? true : manual ? (picked.has(l.key) || fav.has(l.key)) : true));
   const mat = lines.filter((l) => l.section === 'mat').reduce((s, l) => s + l.sum, 0);
   const workBase = lines.filter((l) => l.section === 'work').reduce((s, l) => s + l.sum, 0);
   const other = lines.filter((l) => l.section === 'other').reduce((s, l) => s + l.sum, 0);
