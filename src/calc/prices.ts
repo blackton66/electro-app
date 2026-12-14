@@ -65,13 +65,19 @@ export const DEFAULT_WORK_PRICES: Record<string, number> = {
   [INPUT_WORK_CODE]: 100,
 };
 
+/* Сечение из марки кабеля («ВВГнг(А)-LS 3×2.5» → 2.5) без регулярных выражений. */
+export const cableSec = (cable: string): number => {
+  const tail = cable.split('×')[1] ?? cable.split('x')[1] ?? cable.split('х')[1] ?? '';
+  return Number(tail.replace(',', '.')) || 0;
+};
+
 export function buildWorks(data: PlanData, calcs: CircuitCalc[]): WorkRow[] {
   const c = countAll(data, calcs);
   let mWeak = 0, m25 = 0, m4 = 0, m6 = 0;
   calcs.forEach((cc) => {
     const m = cc.planMeters + cc.dropMeters;
     if (cc.circuit.type === 'weak') { mWeak += m; return; }
-    const sec = Number((cc.cable.match(/3[×x]([\d.]+)/i) ?? [])[1] ?? 0);
+    const sec = cableSec(cc.cable);
     if (sec >= 6) m6 += m;
     else if (sec >= 4) m4 += m;
     else m25 += m;
