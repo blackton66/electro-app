@@ -4,12 +4,13 @@ import { newId } from '../model/helpers';
 import { calcAll } from '../calc/electric';
 import { composeEstimate, ESTIMATE_TEMPLATES, isInputLine, roundUp, type Src } from '../calc/prices';
 import { resolveEstimate, useEstimateConfig } from '../state/estimateStore';
-import { estimateHtml, money, tgChats, tgMessage, useTelegram, type EstimateLine } from '../state/telegram';
+import { money, tgChats, tgMessage, useTelegram, type EstimateLine } from '../state/telegram';
 import { useAppStore } from '../state/store';
 import { PositionsPicker } from './DefaultEstimate';
 import PriceSync from '../ui/PriceSync';
 import { EST_CSS } from '../ui/ExcelImport';
-import { RecipientsDialog, SendComposer } from '../ui/TelegramDialogs';
+import EstimatePreview from '../ui/EstimatePreview';
+import { RecipientsDialog } from '../ui/TelegramDialogs';
 
 const srcLabel = (s: Src | 'calc') => (s === 'local' ? 'заказ' : s === 'global' ? 'по умолчанию' : s === 'calc' ? 'расчёт' : 'встроен.');
 const chip = (s: Src | 'calc'): React.CSSProperties => ({
@@ -59,8 +60,7 @@ const saveFile = (name: string, text: string, mime: string) => {
 const csv = (rows: (string | number)[][]) => rows.map((r) => r.map((v) => `"${String(v).replace(/"/g, '""')}"`).join(';')).join('\r\n');
 
 /* Смета заказа: отдельное окно. По умолчанию пуста и собирается добавлением строк расчёта проекта.
-   Прокладка кабеля и штробление считаются сразу общим объёмом (план + опуски / всего).
-   Ввод от подъездного щита задаётся вручную в метрах, кабель всегда 6 мм². */
+   Документ для заказчика формируется в окне «Смета для заказчика» с предпросмотром и настройками. */
 export default function EstimateWindow({ onBack }: { onBack: () => void }) {
   const updateCurrent = useAppStore((s) => s.updateCurrent);
   const current = useAppStore((s) => s.current);
@@ -70,8 +70,7 @@ export default function EstimateWindow({ onBack }: { onBack: () => void }) {
   const [pickOpen, setPickOpen] = useState(false);
   const [syncOpen, setSyncOpen] = useState(false);
   const [tgOpen, setTgOpen] = useState(false);
-  const [sendOpen, setSendOpen] = useState(false);
-  const [sendWithFile, setSendWithFile] = useState(true);
+  const [previewOpen, setPreviewOpen] = useState(false);
   const [tpl, setTpl] = useState(ESTIMATE_TEMPLATES[0].id);
   const [manualChat, setManualChat] = useState('');
 
@@ -86,7 +85,6 @@ export default function EstimateWindow({ onBack }: { onBack: () => void }) {
   const project = current?.name ?? 'Проект';
   const address = current?.address ?? '';
   const tgLines: EstimateLine[] = lines.map((l) => ({ section: l.section === 'mat' ? 'Материал' : 'Работа', name: l.name, unit: l.unit, qty: l.qty, price: l.price, sum: l.sum }));
-  const html = useMemo(() => estimateHtml(project, address, tgLines, totals), [project, address, tgLines, totals]);
 
   if (!data) return null;
 
@@ -160,7 +158,6 @@ export default function EstimateWindow({ onBack }: { onBack: () => void }) {
     tg.setBusy('Скопировано ✓');
     setTimeout(() => tg.setBusy(''), 2000);
   };
-  const openSend = (withFile: boolean) => { setSendWithFile(withFile); setSendOpen(true); };
 
   const renderRows = (section: 'mat' | 'work') => (
     <>
@@ -229,14 +226,13 @@ export default function EstimateWindow({ onBack }: { onBack: () => void }) {
         <button className="btn" onClick={onBack}>← К расчётам</button>
         <div><div className="t">Смета заказа — {project}</div><div className="s">{manualMode ? 'Состав собирается вручную: строки тянут количество и цену из расчёта проекта' : 'Авто по плану: все строки расчёта, кроме скрытых'}</div></div>
         <span style={{ flex: 1 }} />
-        <button className="btn pri" onClick={() => setPickOpen(true)}>Выбрать позиции</button>
+        <button className="btn" onClick={() => setPickOpen(true)}>Выбрать позиции</button>
         <button className="btn" onClick={() => setEst({ manual: !manualMode })}>{manualMode ? 'Авто по плану' : 'Формировать вручную'}</button>
         <button className="btn" onClick={() => setSyncOpen(true)}>Цены с сайта</button>
         <button className="btn" onClick={() => setTgOpen(true)}>Получатели и токен</button>
         <button className="btn" onClick={exportEstimate}>CSV: смета</button>
-        <button className="btn" onClick={() => saveFile(`Смета — ${project}.html`, html, 'text/html;charset=utf-8')}>HTML</button>
-        <button className="btn" onClick={() => window.print()}>Печать</button>
-        <button className="btn pri" onClick={() => openSend(true)}>Отправить заказчику</button>
+        <button className="btn" onClick={() => window.print()}>Печать сметы (внутр.)</button>
+        <button className="btn pri" onClick={() => setPreviewOpen(true)}>Смета для заказчика</button>
       </div>
 
       <div className="ew-body">
@@ -350,7 +346,17 @@ export default function EstimateWindow({ onBack }: { onBack: () => void }) {
         </div>
 
         <div className="ew-card no-print">
-          <h4>Отправка сметы<span className="n">{tg.recipients.length} получателей</span></h4>
+          <h4>Документ и отправка заказчику<span className="n">{tg.recipients.length} получателей</span></h4>
+          <div className="muted" style={{ marginBottom: 9 }}>
+            Оформление документа (шапка, логотип, акцент, разделы, условия, скидка, подпись) настраивается в окне предпросмотра и запоминается.
+            Оттуда же — печать в PDF, скачивание HTML и отправка в Telegram.
+          </div>
+          <div className="row" style={{ marginBottom: 10 }}>
+            <button className="btn pri" onClick={() => setPreviewOpen(true)}>Открыть предпросмотр документа</button>
+            <button className="btn" onClick={copyText}>Копировать текст сметы</button>
+            <button className="btn" onClick={() => setTgOpen(true)}>Получатели и токен</button>
+            {tg.busy && <span className="muted">{tg.busy}</span>}
+          </div>
           <div className="form-row" style={{ alignItems: 'flex-end' }}>
             <label style={{ flex: '1 1 260px' }}>Получатель по умолчанию
               <select value={tg.cfg.chatId} onChange={(e) => tg.setCfg({ chatId: e.target.value })}>
@@ -359,10 +365,6 @@ export default function EstimateWindow({ onBack }: { onBack: () => void }) {
               </select>
             </label>
             <button className="btn" onClick={() => void findChats()}>Найти чаты</button>
-            <button className="btn pri" onClick={() => openSend(true)}>Отправить в Telegram</button>
-            <button className="btn" onClick={() => openSend(false)}>Только сообщение</button>
-            <button className="btn" onClick={copyText}>Копировать текст</button>
-            {tg.busy && <span className="muted small">{tg.busy}</span>}
           </div>
           {tg.found.length > 0 && (
             <div style={{ marginTop: 10 }}>
@@ -388,9 +390,7 @@ export default function EstimateWindow({ onBack }: { onBack: () => void }) {
         onToken={(v) => tg.setCfg({ token: v })} onChatId={(v) => tg.setCfg({ chatId: v })}
         onAdd={(id, title) => tg.addRecipient(id, title)} onRemove={(id) => tg.removeRecipient(id)}
         onFound={(v) => tg.setFound(v)} onBusy={(v) => tg.setBusy(v)} />
-      <SendComposer open={sendOpen} onClose={() => setSendOpen(false)} project={project} address={address}
-        lines={tgLines} totals={totals} html={html} cfg={tg.cfg} recipients={tg.recipients}
-        initialWithFile={sendWithFile} onBusy={(v) => tg.setBusy(v)} />
+      <EstimatePreview open={previewOpen} onClose={() => setPreviewOpen(false)} project={project} address={address} lines={tgLines} totals={totals} />
     </div>
   );
 }
