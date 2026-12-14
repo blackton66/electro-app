@@ -36,11 +36,14 @@ export function countAll(data: PlanData, calcs: CircuitCalc[]): Counters {
   };
 }
 
+/* Работы по прокладке считаются по суммарному кабелю каждого сечения (cc.meters:
+   трассы + опуски + перемычки + коммутация, с запасом) — это те же цифры, что в
+   «Кабель по сечениям» расчётов и в строках материалов, поэтому смета сходится. */
 export const WORK_CATALOG: { code: string; name: string; unit: string; price: number }[] = [
-  { code: 'W-CAB-WEAK', name: 'Прокладка слаботочного кабеля (план + опуски)', unit: 'м', price: 50 },
-  { code: 'W-CAB-CEIL', name: 'Прокладка кабеля до 2,5 мм² (план + опуски)', unit: 'м', price: 60 },
-  { code: 'W-CAB-4', name: 'Прокладка кабеля 4 мм² (план + опуски)', unit: 'м', price: 75 },
-  { code: 'W-CAB-6', name: 'Прокладка кабеля от 6 мм² (план + опуски)', unit: 'м', price: 100 },
+  { code: 'W-CAB-WEAK', name: 'Прокладка слаботочного кабеля (весь кабель)', unit: 'м', price: 50 },
+  { code: 'W-CAB-CEIL', name: 'Прокладка кабеля до 2,5 мм² (весь кабель)', unit: 'м', price: 60 },
+  { code: 'W-CAB-4', name: 'Прокладка кабеля 4 мм² (весь кабель)', unit: 'м', price: 75 },
+  { code: 'W-CAB-6', name: 'Прокладка кабеля от 6 мм² (весь кабель)', unit: 'м', price: 100 },
   { code: 'W-SHTROB', name: 'Штробление стен под опуски', unit: 'м', price: 350 },
   { code: 'W-ZADEL', name: 'Заделка штроб', unit: 'м', price: 150 },
   /* Работа ввода: полноценная позиция каталога — цена/имя/группа/★ настраиваются
@@ -73,7 +76,8 @@ export function buildWorks(data: PlanData, calcs: CircuitCalc[], extra: ExtraWor
   const c = countAll(data, calcs);
   let mWeak = 0, m25 = 0, m4 = 0, m6 = 0;
   calcs.forEach((cc) => {
-    const m = cc.planMeters + cc.dropMeters;
+    /* Единый источник: суммарный кабель линии (трассы+опуски+перемычки+коммутация). */
+    const m = cc.meters;
     if (cc.circuit.type === 'weak') { mWeak += m; return; }
     const sec = cableSec(cc.cable);
     if (sec >= 6) m6 += m;

@@ -134,12 +134,12 @@ export default function EstimateWindow({ onBack }: { onBack: () => void }) {
     if (!t) return;
     setEst({ custom: [...(local.custom ?? []), ...t.rows.map((r) => ({ id: newId(), section: r.section, name: r.name, unit: r.unit, qty: r.qty, price: r.price }))] });
   };
-  const resetLocalAll = () => {
-    if (confirm('Сбросить состав и правки этого заказа к смете по умолчанию?')) setEstAndSave({});
-  };
   const setEstAndSave = (patch: Partial<Estimate>) => {
     updateCurrent((p) => ({ ...p, data: { ...p.data, estimate: patch } }));
     scheduleSave();
+  };
+  const resetLocalAll = () => {
+    if (confirm('Сбросить состав и правки этого заказа к смете по умолчанию?')) setEstAndSave({});
   };
   const localOverrideCount =
     Object.keys(local.prices ?? {}).length + Object.keys(local.workPrices ?? {}).length +
@@ -267,7 +267,8 @@ export default function EstimateWindow({ onBack }: { onBack: () => void }) {
             <h4>Смета пуста<span className="n">добавьте строки</span></h4>
             <div className="muted" style={{ marginBottom: 8 }}>
               Нажмите «Выбрать позиции» и отметьте нужные материалы и работы — они появятся здесь с количеством и ценой из расчёта проекта и сметы по умолчанию.
-              Прокладка кабеля считается сразу «план + опуски», штробление и заделка — отдельными строками. Общие строки (транспортные, накладные) добавляются в свой раздел.
+              Объём прокладки равен суммарному кабелю сечения (как в «Кабель по сечениям» расчётов), штробление и заделка — отдельные строки.
+              Общие строки (транспортные, накладные) добавляются в свой раздел.
             </div>
             <button className="btn pri" onClick={() => setPickOpen(true)}>Выбрать позиции</button>
           </div>
@@ -331,7 +332,7 @@ export default function EstimateWindow({ onBack }: { onBack: () => void }) {
           <h4>Смета: работы<span className="n">{money(totals.work)} ₽</span></h4>
           <div className="row no-print" style={{ marginBottom: 8 }}>
             <button className="btn mini" onClick={() => setPickOpen(true)}>Выбрать из сметы по умолчанию</button>
-            <span className="muted">Прокладка кабеля = план + опуски одной строкой по сечению; штробление и заделка — отдельные строки; ввод — строка каталога W-INPUT с длиной из блока выше; «Факт» уходит в документ заказчику.</span>
+            <span className="muted">Объём прокладки = суммарный кабель сечения (трассы + опуски + перемычки + коммутация, с запасом) — совпадает с «Кабель по сечениям» и строками материалов в расчётах; штробление и заделка — отдельные строки; ввод — строка каталога W-INPUT; «Факт» уходит в документ заказчику.</span>
           </div>
           <div style={{ overflowX: 'auto' }}>
             <table className="table">
