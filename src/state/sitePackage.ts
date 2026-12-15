@@ -1,7 +1,7 @@
 import type { ProjectFile } from '../model/types';
 import type { EstimateConfig } from './estimateStore';
 import { calcAll } from '../calc/electric';
-import { composeEstimate } from '../calc/prices';
+import { buildEstimate, composeEstimate } from '../calc/prices';
 import { resolveEstimate } from './estimateStore';
 import { buildFaces, faceAlong, openingHeights } from '../geometry/elevations';
 import { pointDimsCm } from '../geometry/dims';
@@ -61,6 +61,9 @@ export function buildSitePackage(p: ProjectFile, cfg: EstimateConfig): SitePacka
   const calcs = calcAll(data);
   const eff = resolveEstimate(data.estimate, cfg);
   const comp = composeEstimate(data, calcs, eff);
+  /* FIX: ручная смета заказа пуста (строки не выбирали) — Android получал нули.
+     В этом случае кладём в пакет полный авторасчёт проекта. */
+  const est = comp.lines.length > 0 ? comp : buildEstimate(data, calcs, eff);
   const faces = buildFaces(data);
   const roomName = (id: string) => data.rooms.find((r) => r.id === id)?.name ?? '';
   const circName = (id: string) => data.circuits.find((c) => c.id === id)?.name ?? '';
@@ -158,13 +161,13 @@ export function buildSitePackage(p: ProjectFile, cfg: EstimateConfig): SitePacka
     panel: { source: usePanel ? 'constructor' : 'calc', rows: panelRows, modulesTotal, enclosure },
     estimate: {
       manual: data.estimate?.manual !== false,
-      lines: comp.lines.map((l) => ({
+      lines: est.lines.map((l) => ({
         section: l.section, key: l.key, name: l.name, unit: l.unit,
         calcQty: Number(l.calcQty) || 0, qty: Number(l.qty) || 0, price: Number(l.price) || 0, sum: Math.round((Number(l.sum) || 0) * 100) / 100,
       })),
       totals: {
-        mat: Math.round(comp.totals.mat), work: Math.round(comp.totals.work), other: Math.round(comp.totals.other),
-        markup: Math.round(comp.totals.markup), laborAdj: Math.round(comp.totals.laborAdj), vat: Math.round(comp.totals.vat), total: Math.round(comp.totals.total),
+        mat: Math.round(est.totals.mat), work: Math.round(est.totals.work), other: Math.round(est.totals.other),
+        markup: Math.round(est.totals.markup), laborAdj: Math.round(est.totals.laborAdj), vat: Math.round(est.totals.vat), total: Math.round(est.totals.total),
       },
       coefs: { markupPercent: eff.markupPercent, laborK: eff.laborK, vatPercent: eff.vatPercent, roundQty: eff.roundQty },
     },
@@ -187,4 +190,4 @@ export function buildSitePackage(p: ProjectFile, cfg: EstimateConfig): SitePacka
   };
 }
 
-export const siteFileName = (name: string) => 'electrocalc-site-' + name.replace(/[\\/:*?"<>|]/g, '-') + '.json';
+export const siteFileName = (name: string) => 'electrocalc-site-' + name.replace(/[/:*?"<>|]/g, '-') + '.json';

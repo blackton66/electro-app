@@ -3,6 +3,8 @@ import { useAppStore } from '../state/store';
 import { useEstimateConfig } from '../state/estimateStore';
 import { buildSitePackage } from '../state/sitePackage';
 import { supabaseSync, type SyncProject } from '../sync/supabase';
+import { db } from '../state/db';
+import type { ProjectFile } from '../model/types';
 
 export default function SyncSettings({ onBack }: { onBack: () => void }) {
   const projects = useAppStore((s) => s.projects);
@@ -17,13 +19,35 @@ export default function SyncSettings({ onBack }: { onBack: () => void }) {
 
   const addLog = (msg: string) => setLog((prev) => [...prev.slice(-16), `[${new Date().toLocaleTimeString('ru-RU')}] ${msg}`]);
 
+  /* Выгружаем СВЕЖУЮ копию проекта: открытая в редакторе версия (с сохранением
+     dirty-правок) приоритетнее строки из IndexedDB, список — последний резерв. */
+  const freshProject = async (id: string): Promise<ProjectFile | null> => {
+    const st = useAppStore.getState();
+    if (st.current && st.current.id === id) {
+      if (st.dirty) await st.saveCurrent();
+      return useAppStore.getState().current ?? (await db.projects.get(id)) ?? null;
+    }
+    return (await db.projects.get(id)) ?? projects.find((x) => x.id === id) ?? null;
+  };
+
   /* Пакет electrocalc.site.v1 для Android-приложения: готовится при загрузке
      проекта в облако и пишется в колонку site той же строки. */
   const siteOf = (p: unknown): string | null => {
     try {
-      return JSON.stringify(buildSitePackage(p as never, cfg));
-    } catch {
+      return JSON.stringify(buildSitePackage(p as ProjectFile, cfg));
+    } catch (e) {
+      addLog('✗ Пакет site.v1 не собран: ' + (e instanceof Error ? e.message : String(e)));
       return null;
+    }
+  };
+
+  /* Контроль для журнала: что реально ушло в пакете (потолок, смета, линии). */
+  const siteMeta = (p: ProjectFile): string => {
+    try {
+      const pkg = buildSitePackage(p, cfg);
+      return `потолок ${pkg.settings.ceilingMm} мм · строк сметы ${pkg.estimate.lines.length} · итого ${pkg.estimate.totals.total} ₽ · линий ${pkg.plan.circuits.length}`;
+    } catch {
+      return 'пакет не собран';
     }
   };
 
@@ -66,11 +90,11 @@ export default function SyncSettings({ onBack }: { onBack: () => void }) {
   };
 
   const uploadOne = async (id: string) => {
-    const p = projects.find((x) => x.id === id);
+    const p = await freshProject(id);
     if (!p) return;
     setStatus('syncing');
     const ok = await supabaseSync.uploadProject(p, siteOf(p));
-    if (ok) addLog(`✓ Загружен «${p.name}» (+ пакет site.v1 для приложения)`);
+    if (ok) addLog(`✓ Загружен «${p.name}» · ${siteMeta(p)}`);
     else failNote(`Загрузка «${p.name}»: ${supabaseSync.getOpError()}`);
     await loadRemote();
     setStatus('ready');
@@ -80,8 +104,10 @@ export default function SyncSettings({ onBack }: { onBack: () => void }) {
     setStatus('syncing');
     addLog(`Загрузка всех локальных (${projects.length})...`);
     let ok = 0;
-    for (const p of projects) {
-      if (await supabaseSync.uploadProject(p, siteOf(p))) ok++;
+    for (const row of projects) {
+      const p = await freshProject(row.id);
+      if (!p) continue;
+      if (await supabaseSync.uploadProject(p, siteOf(p))) { ok++; addLog(`✓ «${p.name}» · ${siteMeta(p)}`); }
       else { failNote(`Загрузка «${p.name}»: ${supabaseSync.getOpError()}`); break; }
     }
     if (ok) addLog(`✓ Загружено ${ok}/${projects.length} (с пакетами site.v1)`);
@@ -103,7 +129,12 @@ export default function SyncSettings({ onBack }: { onBack: () => void }) {
   const syncAll = async () => {
     setStatus('syncing');
     addLog('Полная синхронизация...');
-    const res = await supabaseSync.syncAll(projects, siteOf);
+    const fresh: ProjectFile[] = [];
+    for (const row of projects) {
+      const p = await freshProject(row.id);
+      if (p) fresh.push(p);
+    }
+    const res = await supabaseSync.syncAll(fresh, siteOf);
     for (const p of res.downloaded) await importProject(p as never);
     if (res.downloaded.length) await loadList();
     addLog(`✓ В облако: ${res.uploaded} · скачано новых: ${res.downloaded.length} · ошибок: ${res.errors}`);
@@ -129,19 +160,24 @@ export default function SyncSettings({ onBack }: { onBack: () => void }) {
     status === 'syncing' ? '⏳ Синхронизация...' :
     status === 'noconf' ? '✗ Не настроен .env' : '✗ Ошибка подключения';
 
-  const opHint = opDetail.includes('42501') || opDetail.includes('permission denied for table')
-    ? 'Нет табличных прав GRANT у роли authenticated. Выполните в SQL Editor: grant usage on schema public to anon, authenticated, service_role; grant select, insert, update, delete on table public.projects to authenticated; (и аналогично для anon, service_role).'
-    : opDetail.includes('does not exist') || opDetail.includes('42P01')
-      ? 'Таблица projects не создана: выполните SQL создания таблицы из инструкции в Supabase → SQL Editor.'
-      : opDetail.includes('site') && opDetail.includes('42703')
-        ? 'Нет колонки site: выполните alter table public.projects add column if not exists site text;'
-        : opDetail.includes('row-level') || opDetail.startsWith('upsert HTTP 403') || opDetail.startsWith('select HTTP 403')
-          ? 'RLS запрещает операцию: проверьте политики (SELECT/INSERT/UPDATE/DELETE USING auth.uid() = user_id).'
-          : opDetail.includes('22P02') || opDetail.includes('invalid input syntax')
-            ? 'Колонка id имеет тип UUID, а id проекта другого формата: выполните ALTER TABLE projects ALTER COLUMN id TYPE text;'
-            : opDetail.includes('401')
-              ? 'Неверный anon key или ключ от другого проекта: сверьте .env с Settings → API.'
-              : '';
+  /* Ветка RLS проверяется ПЕРЕД веткой 42501/GRANT: ошибка upsert
+     "new row violates row-level security policy (USING expression)" тоже несёт код 42501,
+     но лечится политиками, а не GRANT'ами (строки принадлежат старой анонимной сессии). */
+  const opHint = opDetail.includes('row-level security') || opDetail.includes('USING expression')
+    ? 'RLS: строки с этими id уже лежат в таблице, но принадлежат другой анонимной сессии (старый браузер/очистка localStorage), а политики пускают только владельца. Пересоздайте политики projects: select/insert/update/delete с using (true) / with check (true) (SQL из инструкции), затем повторите загрузку — upsert перезапишет старые строки.'
+    : opDetail.includes('42501') || opDetail.includes('permission denied for table')
+      ? 'Нет табличных прав GRANT у роли authenticated. Выполните в SQL Editor: grant usage on schema public to anon, authenticated, service_role; grant select, insert, update, delete on table public.projects to authenticated; (и аналогично для anon, service_role).'
+      : opDetail.includes('does not exist') || opDetail.includes('42P01')
+        ? 'Таблица projects не создана: выполните SQL создания таблицы из инструкции в Supabase → SQL Editor.'
+        : opDetail.includes('site') && opDetail.includes('42703')
+          ? 'Нет колонки site: выполните alter table public.projects add column if not exists site text;'
+          : opDetail.includes('row-level') || opDetail.startsWith('upsert HTTP 403') || opDetail.startsWith('select HTTP 403')
+            ? 'RLS запрещает операцию: проверьте политики (SELECT/INSERT/UPDATE/DELETE USING auth.uid() = user_id).'
+            : opDetail.includes('22P02') || opDetail.includes('invalid input syntax')
+              ? 'Колонка id имеет тип UUID, а id проекта другого формата: выполните ALTER TABLE projects ALTER COLUMN id TYPE text;'
+              : opDetail.includes('401')
+                ? 'Неверный anon key или ключ от другого проекта: сверьте .env с Settings → API.'
+                : '';
 
   return (
     <div className="page">
@@ -202,6 +238,7 @@ export default function SyncSettings({ onBack }: { onBack: () => void }) {
           Локальных проектов: {projects.length} · в облаке (без удалённых): {remoteProjects.filter((p) => !p.deleted).length}.
           Конфликты решаются по дате обновления: более свежая версия перезаписывает старую.
           Вместе с проектом в облако уходит пакет site.v1 (колонка site) — Android-приложение получит готовые развёртки, привязки, щит и смету без пересчёта.
+          Перед выгрузкой несохранённые правки открытого проекта сохраняются автоматически.
         </div>
       </div>
 
