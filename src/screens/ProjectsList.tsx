@@ -5,7 +5,6 @@ import { BUILD } from '../model/constants';
 import { useEstimateConfig } from '../state/estimateStore';
 import { useTelegram } from '../state/telegram';
 import { backupFileName, exportBackup, importBackup } from '../state/backup';
-import { buildSitePackage, siteFileName } from '../state/sitePackage';
 import EstimateSettings from './EstimateSettings';
 import SyncSettings from './SyncSettings';
 
@@ -51,20 +50,6 @@ export default function ProjectsList() {
     a.download = `${p.name}.json`;
     a.click();
     setTimeout(() => URL.revokeObjectURL(a.href), 1500);
-  };
-  /* Пакет для Android-приложения: план, линии, щит, смета, развёртки, привязки. */
-  const exportSite = (p: ProjectFile) => {
-    try {
-      const pkg = buildSitePackage(p, cfg);
-      const a = document.createElement('a');
-      a.href = URL.createObjectURL(new Blob([JSON.stringify(pkg)], { type: 'application/json' }));
-      a.download = siteFileName(p.name);
-      a.click();
-      setTimeout(() => URL.revokeObjectURL(a.href), 1500);
-      setBusy('Пакет для приложения сохранён: ' + a.download);
-    } catch (e) {
-      alert('Не удалось собрать пакет: ' + (e instanceof Error ? e.message : String(e)));
-    }
   };
   const create = async () => {
     if (!name.trim()) { alert('Укажите название'); return; }
@@ -131,7 +116,8 @@ export default function ProjectsList() {
         </div>
         <div className="muted small" style={{ marginTop: 6 }}>
           Данные хранятся локально (IndexedDB + localStorage). «Полный бэкап» — все проекты и настройки одним файлом для переноса;
-          «☁️ Синхронизация» — обмен через вашу базу Supabase между компьютерами и приложением; «В приложение» — пакет electrocalc.site.v1 для Android.
+          «☁️ Синхронизация» — обмен через вашу базу Supabase между компьютерами и приложением: вместе с проектом в облако уходит
+          готовый пакет electrocalc.site.v1 (колонка site) для Android-приложения.
           {busy ? <b> {busy}</b> : null}
         </div>
       </div>
@@ -187,7 +173,6 @@ export default function ProjectsList() {
                   <td className="num">{new Date(p.updatedAt).toLocaleString('ru-RU')}</td>
                   <td className="actions">
                     <button className="btn primary" onClick={() => void openProject(p.id)}>Открыть</button>
-                    <button className="btn" onClick={() => exportSite(p)} title="Пакет electrocalc.site.v1 для Android-приложения">В приложение</button>
                     <button className="btn" onClick={() => download(p)}>Экспорт</button>
                     <button className="btn danger" onClick={() => { if (confirm(`Удалить "${p.name}"? Действие можно отменить.`)) void deleteProject(p.id); }}>Удалить</button>
                   </td>

@@ -1,11 +1,14 @@
 import { useEffect, useState } from 'react';
 import { useAppStore } from '../state/store';
+import { useEstimateConfig } from '../state/estimateStore';
+import { buildSitePackage } from '../state/sitePackage';
 import { supabaseSync, type SyncProject } from '../sync/supabase';
 
 export default function SyncSettings({ onBack }: { onBack: () => void }) {
   const projects = useAppStore((s) => s.projects);
   const importProject = useAppStore((s) => s.importProject);
   const loadList = useAppStore((s) => s.loadList);
+  const cfg = useEstimateConfig((s) => s.cfg);
   const [status, setStatus] = useState<'init' | 'ready' | 'syncing' | 'error' | 'noconf'>('init');
   const [remoteProjects, setRemoteProjects] = useState<SyncProject[]>([]);
   const [log, setLog] = useState<string[]>([]);
@@ -13,6 +16,16 @@ export default function SyncSettings({ onBack }: { onBack: () => void }) {
   const [opDetail, setOpDetail] = useState('');
 
   const addLog = (msg: string) => setLog((prev) => [...prev.slice(-16), `[${new Date().toLocaleTimeString('ru-RU')}] ${msg}`]);
+
+  /* Пакет electrocalc.site.v1 для Android-приложения: готовится при загрузке
+     проекта в облако и пишется в колонку site той же строки. */
+  const siteOf = (p: unknown): string | null => {
+    try {
+      return JSON.stringify(buildSitePackage(p as never, cfg));
+    } catch {
+      return null;
+    }
+  };
 
   useEffect(() => { void init(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -56,8 +69,8 @@ export default function SyncSettings({ onBack }: { onBack: () => void }) {
     const p = projects.find((x) => x.id === id);
     if (!p) return;
     setStatus('syncing');
-    const ok = await supabaseSync.uploadProject(p);
-    if (ok) addLog(`✓ Загружен «${p.name}»`);
+    const ok = await supabaseSync.uploadProject(p, siteOf(p));
+    if (ok) addLog(`✓ Загружен «${p.name}» (+ пакет site.v1 для приложения)`);
     else failNote(`Загрузка «${p.name}»: ${supabaseSync.getOpError()}`);
     await loadRemote();
     setStatus('ready');
@@ -68,10 +81,10 @@ export default function SyncSettings({ onBack }: { onBack: () => void }) {
     addLog(`Загрузка всех локальных (${projects.length})...`);
     let ok = 0;
     for (const p of projects) {
-      if (await supabaseSync.uploadProject(p)) ok++;
+      if (await supabaseSync.uploadProject(p, siteOf(p))) ok++;
       else { failNote(`Загрузка «${p.name}»: ${supabaseSync.getOpError()}`); break; }
     }
-    if (ok) addLog(`✓ Загружено ${ok}/${projects.length}`);
+    if (ok) addLog(`✓ Загружено ${ok}/${projects.length} (с пакетами site.v1)`);
     await loadRemote();
     setStatus('ready');
   };
@@ -90,7 +103,7 @@ export default function SyncSettings({ onBack }: { onBack: () => void }) {
   const syncAll = async () => {
     setStatus('syncing');
     addLog('Полная синхронизация...');
-    const res = await supabaseSync.syncAll(projects);
+    const res = await supabaseSync.syncAll(projects, siteOf);
     for (const p of res.downloaded) await importProject(p as never);
     if (res.downloaded.length) await loadList();
     addLog(`✓ В облако: ${res.uploaded} · скачано новых: ${res.downloaded.length} · ошибок: ${res.errors}`);
@@ -116,16 +129,19 @@ export default function SyncSettings({ onBack }: { onBack: () => void }) {
     status === 'syncing' ? '⏳ Синхронизация...' :
     status === 'noconf' ? '✗ Не настроен .env' : '✗ Ошибка подключения';
 
-  /* Подсказки по кодам ошибок PostgREST/RLS. */
-  const opHint = opDetail.includes('does not exist') || opDetail.includes('42P01')
-    ? 'Таблица projects не создана: выполните SQL из инструкции в Supabase → SQL Editor.'
-    : opDetail.includes('row-level') || opDetail.includes('42501') || opDetail.startsWith('upsert HTTP 403') || opDetail.startsWith('select HTTP 403')
-      ? 'RLS запрещает операцию: проверьте политики (SELECT/INSERT/UPDATE/DELETE USING auth.uid() = user_id).'
-      : opDetail.includes('22P02') || opDetail.includes('invalid input syntax')
-        ? 'Колонка id имеет тип UUID, а id проекта другого формата: выполните ALTER TABLE projects ALTER COLUMN id TYPE text;'
-        : opDetail.includes('401') || opDetail.includes('402')
-          ? 'Неверный anon key или ключ от другого проекта: сверьте .env с Settings → API.'
-          : '';
+  const opHint = opDetail.includes('42501') || opDetail.includes('permission denied for table')
+    ? 'Нет табличных прав GRANT у роли authenticated. Выполните в SQL Editor: grant usage on schema public to anon, authenticated, service_role; grant select, insert, update, delete on table public.projects to authenticated; (и аналогично для anon, service_role).'
+    : opDetail.includes('does not exist') || opDetail.includes('42P01')
+      ? 'Таблица projects не создана: выполните SQL создания таблицы из инструкции в Supabase → SQL Editor.'
+      : opDetail.includes('site') && opDetail.includes('42703')
+        ? 'Нет колонки site: выполните alter table public.projects add column if not exists site text;'
+        : opDetail.includes('row-level') || opDetail.startsWith('upsert HTTP 403') || opDetail.startsWith('select HTTP 403')
+          ? 'RLS запрещает операцию: проверьте политики (SELECT/INSERT/UPDATE/DELETE USING auth.uid() = user_id).'
+          : opDetail.includes('22P02') || opDetail.includes('invalid input syntax')
+            ? 'Колонка id имеет тип UUID, а id проекта другого формата: выполните ALTER TABLE projects ALTER COLUMN id TYPE text;'
+            : opDetail.includes('401')
+              ? 'Неверный anon key или ключ от другого проекта: сверьте .env с Settings → API.'
+              : '';
 
   return (
     <div className="page">
@@ -185,6 +201,7 @@ export default function SyncSettings({ onBack }: { onBack: () => void }) {
         <div className="muted small" style={{ marginTop: 8 }}>
           Локальных проектов: {projects.length} · в облаке (без удалённых): {remoteProjects.filter((p) => !p.deleted).length}.
           Конфликты решаются по дате обновления: более свежая версия перезаписывает старую.
+          Вместе с проектом в облако уходит пакет site.v1 (колонка site) — Android-приложение получит готовые развёртки, привязки, щит и смету без пересчёта.
         </div>
       </div>
 

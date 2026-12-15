@@ -1,8 +1,9 @@
 /* Синхронизация с Supabase БЕЗ SDK: чистый fetch к GoTrue (/auth/v1) и
    PostgREST (/rest/v1). Нет npm-зависимости — работает в браузере и Electron.
-   Требуется: таблица projects (SQL из инструкции) и включённый Anonymous
-   sign-in (Supabase → Authentication → Providers → Anonymous).
-   init() и операции пишут точные причины сбоев в lastError / opError. */
+   Требуется: таблица projects (колонки id, user_id, data, site, updated_at,
+   deleted), GRANT-права ролям и включённый Anonymous sign-in.
+   init() и операции пишут точные причины сбоев в lastError / opError.
+   uploadProject принимает опциональный siteJson (пакет electrocalc.site.v1). */
 
 const env = ((import.meta as unknown as { env?: Record<string, string | undefined> }).env ?? {});
 const SUPABASE_URL = (env.VITE_SUPABASE_URL ?? '').replace(/\/+$/, '');
@@ -36,7 +37,6 @@ export class SupabaseSync {
     return this.lastError;
   }
 
-  /* Точная причина сбоя последней операции чтения/записи (HTTP-статус + тело). */
   getOpError(): string {
     return this.opError;
   }
@@ -113,7 +113,8 @@ export class SupabaseSync {
     return false;
   }
 
-  async uploadProject(project: unknown): Promise<boolean> {
+  /* siteJson — сериализованный пакет electrocalc.site.v1 (может быть null). */
+  async uploadProject(project: unknown, siteJson?: string | null): Promise<boolean> {
     this.opError = '';
     if (!this.userId) { this.opError = 'нет сессии (init не выполнен)'; return false; }
     const id = (project as { id?: string }).id;
@@ -122,6 +123,7 @@ export class SupabaseSync {
       id,
       user_id: this.userId,
       data: JSON.stringify(project),
+      site: siteJson ?? null,
       updated_at: new Date().toISOString(),
       deleted: false,
     };
@@ -198,9 +200,12 @@ export class SupabaseSync {
     return false;
   }
 
-  /* Двусторонняя синхронизация: локальные новее → в облако; отсутствующие
-     локально и не помеченные удалёнными → возвращаются списком для импорта. */
-  async syncAll(localProjects: { id: string; updatedAt: number }[]): Promise<SyncAllResult> {
+  /* Двусторонняя синхронизация. siteOf — фабрика пакета site.v1 для проекта
+     (передаётся из UI, чтобы модуль синхронизации не тянул расчёты). */
+  async syncAll(
+    localProjects: { id: string; updatedAt: number }[],
+    siteOf?: (p: unknown) => string | null,
+  ): Promise<SyncAllResult> {
     if (!this.userId) return { uploaded: 0, downloaded: [], errors: 1 };
     const remoteList = await this.listProjects();
     const remoteMap = new Map(remoteList.map((r) => [r.id, r]));
@@ -212,7 +217,8 @@ export class SupabaseSync {
       const rem = remoteMap.get(local.id);
       const isNewer = !rem || new Date(local.updatedAt).getTime() > new Date(rem.updated_at).getTime();
       if (!rem || isNewer) {
-        const ok = await this.uploadProject(local);
+        const site = siteOf ? siteOf(local) : null;
+        const ok = await this.uploadProject(local, site);
         if (ok) uploaded++; else errors++;
       }
     }
