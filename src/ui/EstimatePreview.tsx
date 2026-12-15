@@ -7,36 +7,9 @@ const chkLabel: React.CSSProperties = { display: 'flex', flexDirection: 'row', a
 const chkBox: React.CSSProperties = { width: 15, height: 15, flex: '0 0 15px', margin: 0, accentColor: '#c2622c', cursor: 'pointer', display: 'inline-block' };
 const RICH_HINT = 'Формат: **жирный**, *курсив*, _подчёркнутый_, # заголовок, ## подзаголовок; строка с тире в начале — подпункт.';
 
-/* Печатный слой для окна печати: внутренние поля листа не зависят от @page
-   (sheet padding 6mm), таблицы fixed-layout не вылезают, строки/итоги не рвутся. */
-const PRINT_EXTRA = [
-  '<style>',
-  '@page{size:A4 portrait;margin:10mm}',
-  '@media print{',
-  ':root{--fs:11.5px;--pad:4px 6px}',
-  'html,body{height:auto !important;background:#fff}',
-  'body{padding:0 !important}',
-  '.sheet{max-width:none;width:auto;margin:0;padding:0 6mm;border:none;border-radius:0;box-shadow:none;overflow:visible !important}',
-  '.head{padding:14px 0;border-radius:0}',
-  '.object>div{padding:8px 0}',
-  '.intro{margin:10px 0 0}',
-  '.kpis{padding:10px 0 0;gap:8px}',
-  '.sec{padding:11px 0 0}',
-  '.totals{margin:11px 0 0}',
-  '.terms{padding:11px 0 0}',
-  '.sign{padding:11px 0 0;gap:16px}',
-  'footer{margin-top:11px;padding:9px 0;background:transparent}',
-  '.tbl{table-layout:fixed !important}',
-  '.tbl th{white-space:normal}',
-  '.tbl .nm{overflow-wrap:anywhere;white-space:normal}',
-  '.tbl .n,.tbl .u{white-space:nowrap}',
-  '.tbl tr,.kpi,.totals,.sign,.grand{break-inside:avoid}',
-  '.tbl thead{display:table-header-group}',
-  '.tbl tfoot{display:table-footer-group}',
-  '.head,.kpi,.chip,.grand,.tbl th,.totals,.sec-sum{-webkit-print-color-adjust:exact;print-color-adjust:exact}',
-  '}',
-  '</style>',
-].join('');
+/* Печатные правила живут внутри самого документа (estimateDoc), поэтому здесь
+   остаётся только страховка цветопередачи для окна печати. */
+const PRINT_EXTRA = '<style>@media print{.head,.kpi,.chip,.grand,.tbl th,.totals,.sec-sum{-webkit-print-color-adjust:exact;print-color-adjust:exact}}</style>';
 
 const CSS = `
 .ep-scrim{position:fixed;inset:0;z-index:170;display:grid;place-items:center;padding:14px;background:radial-gradient(900px 520px at 20% 6%,rgba(194,98,44,.3),transparent 62%),radial-gradient(760px 460px at 86% 94%,rgba(12,110,95,.26),transparent 60%),rgba(20,16,12,.66);backdrop-filter:blur(5px);animation:epIn .18s ease}
@@ -165,6 +138,8 @@ export default function EstimatePreview({ open, onClose, project, address, lines
     a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1500);
     setNote('HTML сохранён');
   };
+  /* Печать: отдельное окно; печатные правила уже внутри документа (A4, поля 10mm,
+     макет как на экране). Fallback — печать iframe предпросмотра. */
   const print = () => {
     const doc = html.replace('</head>', PRINT_EXTRA + '</head>');
     const w = window.open('', '_blank');
@@ -180,7 +155,7 @@ export default function EstimatePreview({ open, onClose, project, address, lines
     const run = () => { w.focus(); w.print(); };
     if (w.document.readyState === 'complete') setTimeout(run, 300);
     else w.onload = () => setTimeout(run, 300);
-    setNote('Открыто окно печати: A4, поля листа + внутренние 6 мм, таблицы не вылезают');
+    setNote('Открыто окно печати: A4 с полями, макет как на экране');
   };
   const copy = async () => {
     try { await navigator.clipboard.writeText(html); setNote('HTML скопирован в буфер'); }
@@ -332,7 +307,7 @@ export default function EstimatePreview({ open, onClose, project, address, lines
         </div>
 
         <div className="ep-f">
-          <span className="note">{note || 'Печать открывает отдельное окно: A4 с полями, внутренний gutter 6 мм у листа, таблицы с фиксированной раскладкой колонок — документ печатается многостранично без обрезки краёв.'}</span>
+          <span className="note">{note || 'Печать настроена внутри самого документа: A4 с полями 10 мм, макет как на экране (отступы секций сохранены), таблицы с фиксированными колонками не вылезают, строки и итоги не рвутся между страницами.'}</span>
           <button className="btn" onClick={() => void copy()}>Копировать HTML</button>
           <button className="btn" onClick={download}>Скачать HTML</button>
           <button className="btn bl" onClick={print} disabled={tab !== 'doc'}>Печать / PDF</button>

@@ -150,7 +150,7 @@ export function docTotals(t: EstimateTotalsView & { other?: number }, discountPe
   return { mat: t.mat, work: t.work, other: Number(t.other) || 0, markup: t.markup, laborAdj: t.laborAdj, vat: t.vat, base, discount, grand: base - discount };
 }
 
-const BAD = '\\/:*?"<>|';
+const BAD = '/:*?"<>|';
 export function docFileName(project: string, o: EstimateDocOptions) {
   const no = o.contractNo.trim() ? ' №' + o.contractNo.trim() : '';
   const name = 'Смета — ' + project + no + '.html';
@@ -179,7 +179,7 @@ function rowsHtml(list: (EstimateLine & { calcQty?: number })[], o: EstimateDocO
   ].join('')).map((r) => '<tr>' + r + '</tr>').join('');
 }
 
-/* Colgroup + table-layout:fixed (ниже в CSS) гарантируют, что таблица никогда
+/* Colgroup + table-layout:fixed гарантируют, что таблица никогда
    не вылезет за ширину листа ни на экране, ни в печати. */
 function tableHtml(title: string, list: (EstimateLine & { calcQty?: number })[], o: EstimateDocOptions, kind: Sec, chipLabel: string) {
   const subtotal = list.reduce((s, l) => s + (Number(l.sum) || 0), 0);
@@ -342,6 +342,17 @@ export function buildEstimateHtml(input: DocInput): string {
     '.terms{padding:12px 12px 0}.terms li{font-size:12.5px;margin-bottom:4px}.terms li.tl-sub{margin-left:12px}',
     '.sign{grid-template-columns:1fr;gap:14px;padding:12px 12px 0}',
     'footer{margin-top:12px;padding:10px 12px;font-size:10.5px}}',
+    /* Печать живёт ВНУТРИ документа: любой путь печати (окно, iframe, открытый файл)
+       даёт одинаковый результат — лист A4 с полями, макет как на экране, без растягивания. */
+    '@page{size:A4;margin:10mm}',
+    '@media print{body{background:#fff;padding:0}',
+    ':root{--fs:12px;--pad:5px 8px}',
+    '.sheet{max-width:none;width:auto;margin:0;border:none;border-radius:0;box-shadow:none;overflow:visible}',
+    '.head{padding:16px 22px}',
+    '.tbl tr,.kpi,.totals,.sign,.grand,.sec-h{break-inside:avoid}',
+    '.tbl thead{display:table-header-group}.tbl tfoot{display:table-footer-group}',
+    '.sign .line{margin-top:16px}',
+    '.head,.kpi,.chip,.grand,.tbl th,.totals,.sec-sum{-webkit-print-color-adjust:exact;print-color-adjust:exact}}',
   ].join('');
 
   const kpis = o.showKpis

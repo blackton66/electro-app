@@ -6,6 +6,7 @@ import { composeEstimate, ESTIMATE_TEMPLATES, isInputLine, roundUp, type Src } f
 import { resolveEstimate, useEstimateConfig } from '../state/estimateStore';
 import { money, tgChats, tgMessage, useTelegram, type EstimateLine } from '../state/telegram';
 import { useAppStore } from '../state/store';
+import { escHtml, printStandalone } from '../ui/printKit';
 import { PositionsPicker } from './DefaultEstimate';
 import PriceSync from '../ui/PriceSync';
 import { EST_CSS } from '../ui/ExcelImport';
@@ -53,28 +54,6 @@ const EW_CSS = `
 .ew-card::before{content:"";position:absolute;left:0;top:0;bottom:0;width:3px;background:linear-gradient(180deg,#c2622c,#f5b83d,#0c6e5f)}
 .ew-card>h4{margin:0 0 10px;font-size:11px;letter-spacing:.9px;text-transform:uppercase;color:#c2622c;display:flex;gap:8px;align-items:center}
 .ew-card>h4 .n{margin-left:auto;background:#f1e9db;border-radius:20px;padding:1px 9px;font-size:10.5px;color:#6f6455}
-@page{size:A4 portrait;margin:12mm}
-/* Внутренняя печать: рабочие контролы превращаются в plain-текст, лишнее скрыто. */
-@media print{
-  body *{visibility:hidden !important}
-  .ew-page,.ew-page *{visibility:visible !important}
-  .ew-page{position:absolute !important;inset:0;background:#fff}
-  .ew-top,.no-print{display:none !important}
-  .ew-body{overflow:visible !important;padding:0}
-  .ew-page input,.ew-page select{border:none !important;background:transparent !important;box-shadow:none !important;padding:0 !important;border-radius:0 !important;font-weight:600;color:#000;width:auto !important;max-width:none !important}
-  .ew-page .btn{display:none !important}
-  .ew-page .chip{display:none !important}
-  .ew-page .ew-card{border:none !important;padding:0 !important;margin:0 0 14px !important;box-shadow:none !important;background:#fff !important}
-  .ew-page .ew-card::before{display:none !important}
-  .ew-page .ew-card>h4{color:#000 !important;border-bottom:1px solid #bbb;padding-bottom:4px}
-  .ew-page .ew-card>h4 .n{background:none;color:#444}
-  .ew-page .row,.ew-page .muted,.ew-page .form-row{display:none !important}
-  .ew-page table{font-size:11px !important}
-  .ew-page .table th,.ew-page .table td{padding:4px 6px !important}
-  .ew-page tr{break-inside:avoid}
-  .ew-page .table thead{display:table-header-group}
-  .ew-page div[style]{box-shadow:none !important}
-}
 `;
 
 const saveFile = (name: string, text: string, mime: string) => {
@@ -196,10 +175,42 @@ export default function EstimateWindow({ onBack }: { onBack: () => void }) {
     ['ИТОГО', 'Материалы', '', '', '', '', Math.round(totals.mat), ''],
     ['ИТОГО', 'Наценка', '', '', '', '', Math.round(totals.markup), ''],
     ['ИТОГО', 'Работы', '', '', '', '', Math.round(totals.work), ''],
-    ['ИТОГО', 'Прочее/общие строки', '', '', '', '', Math.round(totals.other), ''],
+    ['ИТОГО', 'Прочее', '', '', '', '', Math.round(totals.other), ''],
     ['ИТОГО', 'НДС', '', '', '', '', Math.round(totals.vat), ''],
     ['ИТОГО', 'Всего', '', '', '', '', Math.round(totals.total), ''],
   ]), 'text/csv;charset=utf-8');
+
+  /* Внутренняя печать через printKit: чистый A4-документ из данных сметы. */
+  const printInternal = () => {
+    const h: string[] = [];
+    h.push(`<h1>Смета заказа — ${escHtml(project)}</h1>`);
+    h.push(`<div class="sub">${escHtml(address)}${address ? ' · ' : ''}${new Date().toLocaleString('ru-RU')} · строк: ${sortedLines.length} · сортировка ${escHtml(sortLabel)} · документ для черновика/монтажа</div>`);
+    h.push('<div class="kpis">' + [
+      [money(totals.mat) + ' ₽', 'материалы'], [money(totals.work) + ' ₽', 'работы'], [money(totals.other) + ' ₽', 'прочее/общие'],
+      [money(totals.total) + ' ₽', 'итого'], [String(sortedLines.length), 'строк'], [String(localOverrideCount), 'правок заказа'],
+    ].map(([v, l]) => `<div class="kpi"><b>${escHtml(v)}</b><span>${escHtml(l)}</span></div>`).join('') + '</div>');
+    const table = (title: string, list: typeof sortedLines, head: string[]) =>
+      '<h2>' + escHtml(title) + '</h2><table><thead><tr>' + head.map((x) => `<th>${escHtml(x)}</th>`).join('') + '</tr></thead><tbody>'
+      + list.map((l) => `<tr><td>${escHtml(l.name)}</td><td>${escHtml(l.unit)}</td><td class="n">${l.calcQty}</td><td class="n">${l.qty}</td><td class="n">${money(l.price)}</td><td class="n"><b>${money(l.sum)}</b></td></tr>`).join('')
+      + '</tbody></table>';
+    const mats = sortedLines.filter((l) => l.section === 'mat' && !l.custom);
+    const works = sortedLines.filter((l) => l.section === 'work' && !l.custom);
+    const others = sortedLines.filter((l) => l.section === 'other');
+    h.push(table('Смета: материалы (' + money(totals.mat) + ' ₽)', mats, ['Материал', 'Ед.', 'Расчёт (план)', 'Факт', 'Цена, ₽', 'Сумма, ₽']));
+    if (totals.markup > 0) h.push(`<div class="mut">Наценка ${eff.markupPercent}%: ${money(totals.markup)} ₽</div>`);
+    h.push(table('Смета: работы (' + money(totals.work) + ' ₽)', works, ['Работа', 'Ед.', 'Объём (план)', 'Факт', 'Цена, ₽', 'Сумма, ₽']));
+    if (totals.laborAdj !== 0) h.push(`<div class="mut">Коэффициент работ ×${eff.laborK.toFixed(2)}: ${money(totals.laborAdj)} ₽</div>`);
+    if (others.length) h.push(table('Общие строки и прочее (' + money(totals.other) + ' ₽)', others, ['Наименование', 'Ед.', 'План', 'Кол-во (факт)', 'Цена, ₽', 'Сумма, ₽']));
+    h.push('<h2>Итого</h2><table><tbody>'
+      + `<tr><td>Материалы</td><td class="n">${money(totals.mat)} ₽</td></tr>`
+      + (totals.markup > 0 ? `<tr><td>Наценка ${eff.markupPercent}%</td><td class="n">${money(totals.markup)} ₽</td></tr>` : '')
+      + `<tr><td>Работы (с коэффициентом)</td><td class="n">${money(totals.work)} ₽</td></tr>`
+      + (totals.other > 0 ? `<tr><td>Прочее</td><td class="n">${money(totals.other)} ₽</td></tr>` : '')
+      + (totals.vat > 0 ? `<tr><td>НДС ${eff.vatPercent}%</td><td class="n">${money(totals.vat)} ₽</td></tr>` : '')
+      + `<tr class="total"><td>ВСЕГО ПО ЗАКАЗУ</td><td class="n">${money(totals.total)} ₽</td></tr>`
+      + '</tbody></table>');
+    printStandalone(h.join(''), 'Смета заказа — ' + project);
+  };
 
   const findChats = async () => {
     tg.setBusy('Поиск чатов…');
@@ -284,7 +295,7 @@ export default function EstimateWindow({ onBack }: { onBack: () => void }) {
         <button className="btn" onClick={() => setSyncOpen(true)}>Цены с сайта</button>
         <button className="btn" onClick={() => setTgOpen(true)}>Получатели и токен</button>
         <button className="btn" onClick={exportEstimate}>CSV: смета</button>
-        <button className="btn" onClick={() => window.print()}>Печать сметы (внутр.)</button>
+        <button className="btn" onClick={printInternal}>Печать сметы (внутр.)</button>
         <button className="btn pri" onClick={() => setPreviewOpen(true)}>Смета для заказчика</button>
       </div>
 
@@ -434,7 +445,7 @@ export default function EstimateWindow({ onBack }: { onBack: () => void }) {
                     </td>
                   </tr>
                 ))}
-                <tr><td colSpan={4}><b>Прочее и общие строки</b></td><td><b>{money(totals.other)}</b></td><td className="no-print" /></tr>
+                <tr><td colSpan={4}><b>Прочее</b></td><td><b>{money(totals.other)}</b></td><td className="no-print" /></tr>
                 {totals.vat > 0 && <tr><td colSpan={4}>НДС {eff.vatPercent}%</td><td>{money(totals.vat)}</td><td className="no-print" /></tr>}
                 <tr style={{ background: '#f4efe4' }}><td colSpan={4}><b>ВСЕГО ПО ЗАКАЗУ</b></td><td><b>{money(totals.total)} ₽</b></td><td className="no-print" /></tr>
               </tbody>

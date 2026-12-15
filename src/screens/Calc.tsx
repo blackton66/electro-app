@@ -8,6 +8,7 @@ import { computeCableDraw } from '../geometry/cables';
 import { resolveEstimate, useEstimateConfig } from '../state/estimateStore';
 import { money } from '../state/telegram';
 import { useAppStore } from '../state/store';
+import { escHtml, printStandalone } from '../ui/printKit';
 import DefaultEstimate from './DefaultEstimate';
 import EstimateWindow from './EstimateWindow';
 import ExcelImport from '../ui/ExcelImport';
@@ -82,7 +83,7 @@ export default function Calc({ data, onBack }: { data: PlanData; onBack: () => v
         breaker: `${c.breaker} А, 1P`, rcd: c.rcd ? `${nextBreaker(c.breaker)} А, ${c.rcdMa} мА` : '—', modules: 1 + (c.rcd ? 2 : 0),
       })),
     ];
-  const modules = shieldRows.reduce((s, r) => s + r.modules, 0);
+  const modules = shieldRows.reduce((s, r) => r.modules + s, 0);
   const enclosure = [12, 18, 24, 36, 54, 72].find((m) => m >= modules + 4) ?? 72;
 
   const warns = [...(data.routing?.warnings ?? [])].filter((w) => data.settings.warnTransit === true || !isTransit(w));
@@ -119,6 +120,48 @@ export default function Calc({ data, onBack }: { data: PlanData; onBack: () => v
     ['ИТОГО', cableTotal],
   ]), 'text/csv;charset=utf-8');
 
+  /* Печать через printKit: автономный A4-документ из данных, а не экранная страница. */
+  const printCalc = () => {
+    const p = useAppStore.getState().current;
+    const h: string[] = [];
+    h.push(`<h1>${escHtml(p?.name ?? 'Проект')} — расчёты, щит и смета</h1>`);
+    h.push(`<div class="sub">${escHtml(p?.address ?? '')}${p?.address ? ' · ' : ''}${new Date().toLocaleString('ru-RU')} · линий: ${data.circuits.length} · точек: ${data.points.length} · коробок: ${boxes.length}</div>`);
+    h.push('<div class="kpis">' + [
+      [String(totalPlan), 'м по плану'], [String(totalDrop), 'м кабеля в опусках'], [String(totalComm), 'м коммутации'], [String(cableTotal), 'м кабеля всего'],
+      [(chase.chaseMm / 1000).toFixed(1), 'м штроб (все точки)'], [String(cnt.welds), 'сварок = колпачков'],
+      [money(totals.mat) + ' ₽', 'материалы сметы'], [money(totals.work) + ' ₽', 'работы сметы'], [money(totals.total) + ' ₽', 'итого сметы'],
+    ].map(([v, l]) => `<div class="kpi"><b>${escHtml(v)}</b><span>${escHtml(l)}</span></div>`).join('') + '</div>');
+    if (warns.length) h.push('<h2>Предупреждения (' + warns.length + ')</h2><ul>' + warns.map((w) => `<li>${escHtml(w)}</li>`).join('') + '</ul>');
+    h.push('<h2>Кабель по сечениям — суммарно</h2><table><thead><tr><th>Сечение / марка</th><th class="n">Суммарно, м</th></tr></thead><tbody>'
+      + cableBySec.map(([k, v]) => `<tr><td><b>${escHtml(k)}</b></td><td class="n">${v}</td></tr>`).join('')
+      + `<tr class="total"><td>ИТОГО кабеля</td><td class="n">${cableTotal}</td></tr></tbody></table>`);
+    h.push('<h2>Опуски и штробы по точкам</h2><table><thead><tr><th>Точка</th><th>Тип</th><th>Комната</th><th class="n">Потолок, мм</th><th class="n">Высота, мм</th><th class="n">Постов выкл.</th><th class="n">Клавиш</th><th class="n">Жил</th><th class="n">Кабелей</th><th class="n">Штроба, м</th><th class="n">Кабель, м</th><th>Линия</th></tr></thead><tbody>'
+      + drops.map((r) => `<tr><td><b>${escHtml(r.point.name)}</b></td><td>${escHtml(r.point.kind)}</td><td>${escHtml(r.roomName)}</td><td class="n">${r.ceilingMm}</td><td class="n">${r.heightMm}</td><td class="n">${r.posts || '—'}</td><td class="n">${r.keys || '—'}</td><td class="n">${r.cores || '—'}</td><td class="n">${r.cables || '—'}</td><td class="n">${(r.chaseMm / 1000).toFixed(2)}</td><td class="n">${(r.cableMm / 1000).toFixed(2)}</td><td>${escHtml(r.circuitName || 'без линии')}</td></tr>`).join('')
+      + `<tr class="total"><td colspan="9">ИТОГО</td><td class="n">${(chase.chaseMm / 1000).toFixed(2)}</td><td class="n">${(chase.cableMm / 1000).toFixed(2)}</td><td>без линии: ${(chase.unassignedChaseMm / 1000).toFixed(2)} м штроб</td></tr></tbody></table>`);
+    h.push('<h2>Щит: спецификация и маркировка</h2><div class="mut">' + (usePanel ? 'Данные из конструктора щита.' : 'Конструктор щита ещё не открыт — показан расчётный вариант.') + '</div><table><thead><tr><th>Обозн.</th><th>Устройство / линия</th><th>Кабель</th><th>Номинал</th><th>УЗО</th><th class="n">Модули</th></tr></thead><tbody>'
+      + shieldRows.map((r) => `<tr><td><b>${escHtml(r.tag)}</b></td><td>${escHtml(r.name)}</td><td>${escHtml(r.cable)}</td><td>${escHtml(r.breaker)}</td><td>${escHtml(r.rcd)}</td><td class="n">${r.modules}</td></tr>`).join('')
+      + `<tr class="total"><td colspan="5">Итого модулей (18 мм) · корпус ${enclosure} мод.</td><td class="n">${modules}</td></tr></tbody></table>`
+      + '<div class="tags">' + shieldRows.map((r) => `<span class="tag">${escHtml(r.tag)} · ${escHtml(r.name)} · ${escHtml(r.cable)} · ${escHtml(r.breaker)}${r.rcd !== '—' ? ' · УЗО ' + escHtml(r.rcd) : ''}</span>`).join('') + '</div>');
+    h.push('<h2>Линии (расчёт)</h2><table><thead><tr><th>Линия</th><th>Тип</th><th class="n">Точек</th><th class="n">Вт</th><th class="n">Ток, А</th><th>Кабель</th><th>Автомат</th><th>УЗО</th><th class="n">План, м</th><th class="n">Опуски, м</th><th class="n">Коммут., м</th><th class="n">Штроба, м</th><th class="n">Перемычки, м</th><th class="n">Всего, м</th><th class="n">Коробок</th></tr></thead><tbody>'
+      + calcs.map((c) => `<tr><td><b>${escHtml(c.circuit.name)}</b></td><td>${escHtml(circuitInfo(c.circuit.type).label)}</td><td class="n">${c.points}</td><td class="n">${c.totalW}</td><td class="n">${c.currentA ? c.currentA.toFixed(1) : '—'}</td><td>${escHtml(c.cable)}</td><td>${c.breaker ? c.breaker + ' А' : '—'}</td><td>${escHtml(c.rcd ?? '—')}</td><td class="n">${c.planMeters}</td><td class="n">${c.dropMeters}</td><td class="n">${c.commutationMeters}</td><td class="n">${c.chaseMeters}</td><td class="n">${c.jumpMeters}</td><td class="n"><b>${c.meters}</b></td><td class="n">${c.boxes}</td></tr>`).join('')
+      + '</tbody></table>');
+    h.push('<h2>Коробки и узлы (сварка)</h2><table><thead><tr><th>Коробка</th><th>Назначение</th><th>Линия</th><th>Комната</th><th class="n">Вход</th><th class="n">Выходы</th><th class="n">Всего</th><th class="n">Сварок / колпачков</th></tr></thead><tbody>'
+      + boxes.map((j) => {
+        const inc = data.links.filter((l) => l.toId === j.id).length;
+        const out = data.links.filter((l) => l.fromId === j.id).length;
+        const ct = data.circuits.find((c) => c.id === j.circuitId)?.type;
+        return `<tr><td>${escHtml(j.name)}</td><td>${ct === 'light' ? 'освещение' : ct === 'weak' ? 'слаботочка' : ct ? 'розетки' : '—'}</td><td>${escHtml(circOf(j.circuitId))}</td><td>${escHtml(data.rooms.find((r) => r.id === j.roomId)?.name ?? '—')}</td><td class="n">${inc}</td><td class="n">${out}</td><td class="n">${inc + out}</td><td class="n">3 / 3</td></tr>`;
+      }).join('')
+      + '</tbody></table>');
+    h.push('<h2>Кабели поштучно</h2><table><thead><tr><th>Линия</th><th>От</th><th>К</th><th class="n">План, м</th><th class="n">Опуск от, м</th><th class="n">Опуск к, м</th><th class="n">Всего, м</th><th>Назначение</th></tr></thead><tbody>'
+      + segs.map((s: RouteSegment) => `<tr><td>${escHtml(circOf(s.circuitId))}</td><td>${escHtml(nameOf(s.fromId))}</td><td>${escHtml(nameOf(s.toId))}</td><td class="n">${((s.runMm ?? s.lengthMm) / 1000).toFixed(2)}</td><td class="n">${((s.dropFromMm ?? 0) / 1000).toFixed(2)}</td><td class="n">${((s.dropToMm ?? 0) / 1000).toFixed(2)}</td><td class="n"><b>${(s.lengthMm / 1000).toFixed(2)}</b></td><td>${data.links.find((l: Link) => l.id === s.linkId)?.manual ? 'ручное' : 'авто'}</td></tr>`).join('')
+      + '</tbody></table>');
+    h.push('<h2>Пучки на общих участках</h2><table><thead><tr><th>Линия</th><th>Участок</th><th class="n">Кабелей</th><th class="n">Длина, м</th></tr></thead><tbody>'
+      + bundles.map((b) => `<tr><td>${escHtml(circOf(b.circuitId))}</td><td>${escHtml(b.axis === 'h' ? `гориз. y=${(b.coord / 1000).toFixed(2)}, x ${(b.a / 1000).toFixed(2)}…${(b.b / 1000).toFixed(2)}` : `верт. x=${(b.coord / 1000).toFixed(2)}, y ${(b.a / 1000).toFixed(2)}…${(b.b / 1000).toFixed(2)}`)}</td><td class="n">${b.count}</td><td class="n">${((b.b - b.a) / 1000).toFixed(2)}</td></tr>`).join('')
+      + '</tbody></table>');
+    printStandalone(h.join(''), 'Расчёты — ' + (p?.name ?? 'проект'));
+  };
+
   if (defOpen) return <DefaultEstimate onBack={() => setDefOpen(false)} />;
 
   return (
@@ -134,7 +177,7 @@ export default function Calc({ data, onBack }: { data: PlanData; onBack: () => v
         <button className="btn" onClick={exportPanel}>CSV: щит</button>
         <button className="btn" onClick={exportCable}>CSV: кабель</button>
         <button className="btn" onClick={exportDrops}>CSV: опуски</button>
-        <button className="btn primary" onClick={() => window.print()}>Печать</button>
+        <button className="btn primary" onClick={printCalc}>Печать</button>
       </div>
       <div className="calc-body">
         <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', marginBottom: 14 }}>
@@ -294,8 +337,7 @@ export default function Calc({ data, onBack }: { data: PlanData; onBack: () => v
                 {segs.map((s: RouteSegment) => (
                   <tr key={s.id}>
                     <td>{circOf(s.circuitId)}</td><td>{nameOf(s.fromId)}</td><td>{nameOf(s.toId)}</td>
-                    <td>{((s.runMm ?? s.lengthMm) / 1000).toFixed(2)}</td><td>{((s.dropFromMm ?? 0) / 1000).toFixed(2)}</td>
-                    <td>{((s.dropToMm ?? 0) / 1000).toFixed(2)}</td><td><b>{(s.lengthMm / 1000).toFixed(2)}</b></td>
+                    <td>{((s.runMm ?? s.lengthMm) / 1000).toFixed(2)}</td><td>{((s.dropFromMm ?? 0) / 1000).toFixed(2)}</td><td>{((s.dropToMm ?? 0) / 1000).toFixed(2)}</td><td><b>{(s.lengthMm / 1000).toFixed(2)}</b></td>
                     <td>{data.links.find((l: Link) => l.id === s.linkId)?.manual ? 'ручное' : 'авто'}</td>
                   </tr>
                 ))}

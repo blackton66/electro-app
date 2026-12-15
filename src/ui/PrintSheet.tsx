@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import type { ElecPoint, PlanData, Pt, Rect, Room } from '../model/types';
 import { KIND_LABEL, circuitInfo, kindInfo } from '../model/constants';
 import { blockKinds, roomAreaM2 } from '../model/helpers';
@@ -6,8 +6,25 @@ import { pointOnWallW, wallLen } from '../geometry/walls';
 import { roomRects } from '../geometry/rooms';
 import { buildDimChains, pointDimsCm } from '../geometry/dims';
 import { calcAll } from '../calc/electric';
+import { printStandalone } from './printKit';
 
-const PRINT_CSS = `@media print { body * { visibility: hidden !important; } .print-root, .print-root * { visibility: visible !important; } .print-root { position: absolute !important; left: 0; top: 0; width: 100%; background: #fff; padding: 0; } .print-screen-bar { display: none !important; } .print-page { box-shadow: none !important; margin: 0 !important; border: none !important; page-break-after: always; break-after: page; } .print-page:last-child { page-break-after: auto; break-after: auto; } @page { size: A4 portrait; margin: 12mm; } } .print-root { position: fixed; inset: 0; z-index: 80; background: #6b7280; overflow: auto; padding: 60px 16px 40px; } .print-screen-bar { position: fixed; top: 0; left: 0; right: 0; height: 48px; background: #1d2733; color: #fff; display: flex; align-items: center; gap: 10px; padding: 0 14px; z-index: 90; flex-wrap: wrap; } .print-page { width: 190mm; min-height: 265mm; margin: 0 auto 18px; background: #fff; padding: 10mm; box-shadow: 0 8px 30px rgba(0,0,0,.35); } .print-h { font-size: 15px; font-weight: 700; border-bottom: 2px solid #c2622c; padding-bottom: 4px; margin-bottom: 6px; } .print-sub { font-size: 11px; color: #55636f; margin-bottom: 8px; } .print-tbl { width: 100%; border-collapse: collapse; font-size: 11px; } .print-tbl th, .print-tbl td { border: 1px solid #b9c6d2; padding: 4px 6px; text-align: left; } .print-tbl th { background: #f0f3f7; }`;
+/* Экранная раскладка листов; в печать уходит сериализованный контент листов
+   через printKit (каждый .print-page = отдельная страница A4). */
+const PRINT_CSS = `@media print { body * { visibility: hidden !important; } .print-root, .print-root * { visibility: visible !important; } .print-root { position: absolute !important; left: 0; top: 0; width: 100%; background: #fff; padding: 0; } .print-screen-bar { display: none !important; } .print-page { box-shadow: none !important; margin: 0 !important; border: none !important; width: auto !important; min-height: 0 !important; padding: 0 !important; page-break-after: always; break-after: page; } .print-page:last-child { page-break-after: auto; break-after: auto; } @page { size: A4 portrait; margin: 12mm; } } .print-root { position: fixed; inset: 0; z-index: 80; background: #6b7280; overflow: auto; padding: 60px 16px 40px; } .print-screen-bar { position: fixed; top: 0; left: 0; right: 0; height: 48px; background: #1d2733; color: #fff; display: flex; align-items: center; gap: 10px; padding: 0 14px; z-index: 90; flex-wrap: wrap; } .print-page { width: 190mm; min-height: 265mm; margin: 0 auto 18px; background: #fff; padding: 10mm; box-shadow: 0 8px 30px rgba(0,0,0,.35); } .print-h { font-size: 15px; font-weight: 700; border-bottom: 2px solid #c2622c; padding-bottom: 4px; margin-bottom: 6px; } .print-sub { font-size: 11px; color: #55636f; margin-bottom: 8px; } .print-tbl { width: 100%; border-collapse: collapse; font-size: 11px; } .print-tbl th, .print-tbl td { border: 1px solid #b9c6d2; padding: 4px 6px; text-align: left; } .print-tbl th { background: #f0f3f7; }`;
+
+/* Стили листов внутри автономного печатного документа printKit. */
+const SHEET_CSS = `
+.print-page{width:auto;min-height:0;margin:0 0 12px;padding:0;border:none;box-shadow:none;page-break-after:always}
+.print-page:last-child{page-break-after:auto}
+.print-h{font-size:14px;font-weight:700;border-bottom:2px solid #c2622c;padding-bottom:3px;margin:0 0 5px}
+.print-sub{font-size:10px;color:#555;margin:0 0 7px}
+.print-tbl{width:100%;border-collapse:collapse;font-size:10px;margin:0 0 10px}
+.print-tbl th,.print-tbl td{border:1px solid #999;padding:3px 5px;text-align:left}
+.print-tbl th{background:#ececec;font-size:9px;text-transform:uppercase}
+.print-tbl tr{page-break-inside:avoid}
+.print-tbl thead{display:table-header-group}
+.print-page svg{display:block;border:1px solid #bbb;max-width:100%}
+`;
 const DIM = '#0c6e5f';
 
 interface Bounds { x: number; y: number; w: number; h: number; }
@@ -25,7 +42,7 @@ function Sym({ kind, keys, s }: { kind: string; keys: number; s: number }) {
   if (kind === 'switch') return (<g><circle r={s * 0.5} {...st} />{Array.from({ length: Math.max(1, keys) }, (_, i) => <line key={i} x1={0} y1={0} x2={s * 1.1} y2={-s * (0.9 - i * 0.35)} stroke="#000" strokeWidth={s * 0.18} />)}</g>);
   if (kind === 'light' || kind === 'bra') return (<g><circle r={s * 0.85} {...st} /><line x1={-s * 0.6} y1={-s * 0.6} x2={s * 0.6} y2={s * 0.6} stroke="#000" strokeWidth={s * 0.15} /><line x1={-s * 0.6} y1={s * 0.6} x2={s * 0.6} y2={-s * 0.6} stroke="#000" strokeWidth={s * 0.15} />{kind === 'bra' && <line x1={0} y1={-s * 0.85} x2={0} y2={-s * 1.5} stroke="#000" strokeWidth={s * 0.18} />}</g>);
   if (kind === 'panel') return (<g><rect x={-s * 1.3} y={-s * 0.95} width={s * 2.6} height={s * 1.9} {...st} /><line x1={-s * 1.3} y1={s * 0.95} x2={s * 1.3} y2={-s * 0.95} stroke="#000" strokeWidth={s * 0.15} /></g>);
-  return (<g><path d={`M 0 ${-s} L ${s} 0 L 0 ${s} L ${-s} 0 Z`} {...st} /><circle r={s * 0.22} fill="#000" /></g>);
+  return (<g><path d={`M 0 ${-s} L ${s} 0 L 0 ${s} L ${-s} 0 Z`} /><circle r={s * 0.22} fill="#000" /></g>);
 }
 
 interface AItem { ax: number; ay: number; text: string; fs: number; fill: string; bold?: boolean; prefer?: [number, number][]; }
@@ -53,7 +70,6 @@ function layoutTexts(items: AItem[], s: number, obstacles: Bounds[]): AText[] {
   return placed.filter((t) => t.text !== '');
 }
 
-/* Размерные цепи за гранью стены + все подписи с белой подложкой, без пересечений. */
 function Annotations({ data, pts, rooms, s, fs, showLabels, showDims }: { data: PlanData; pts: ElecPoint[]; rooms: Room[]; s: number; fs: number; showLabels: boolean; showDims: boolean }) {
   const items: AItem[] = [];
   const lines: { x1: number; y1: number; x2: number; y2: number; dash?: boolean; w?: number; op?: number }[] = [];
@@ -150,6 +166,7 @@ export default function PrintSheet({ data, project, address, onClose }: { data: 
   const [labels, setLabels] = useState(true);
   const [spec, setSpec] = useState(true);
   const [dims, setDims] = useState(true);
+  const rootRef = useRef<HTMLDivElement>(null);
   const calcs = useMemo(() => calcAll(data), [data]);
   const all = useMemo(() => {
     const rs: Rect[] = [];
@@ -166,8 +183,18 @@ export default function PrintSheet({ data, project, address, onClose }: { data: 
     { k: 'socket', t: 'Розетка силовая' }, { k: 'weak', t: 'Слаботочная розетка' }, { k: 'switch', t: 'Выключатель (число лучей = клавиши)' },
     { k: 'light', t: 'Светильник потолочный' }, { k: 'bra', t: 'Бра настенное' }, { k: 'junction', t: 'Коробка распаячная (сварка)' }, { k: 'panel', t: 'Щит' },
   ];
+
+  /* Печать: сериализуем только листы (.print-page) в автономный документ printKit —
+     каждый лист становится страницей A4, экранная панель не попадает в печать. */
+  const doPrint = () => {
+    const root = rootRef.current;
+    if (!root) return;
+    const pages = Array.from(root.querySelectorAll('.print-page')).map((n) => n.outerHTML).join('');
+    printStandalone(pages, 'Печать проекта — ' + project, SHEET_CSS);
+  };
+
   return (
-    <div className="print-root">
+    <div className="print-root" ref={rootRef}>
       <style>{PRINT_CSS}</style>
       <div className="print-screen-bar">
         <b>Печать проекта</b>
@@ -176,7 +203,7 @@ export default function PrintSheet({ data, project, address, onClose }: { data: 
         <label style={{ display: 'flex', gap: 6, alignItems: 'center', color: '#fff', fontSize: 13 }}><input type="checkbox" checked={dims} onChange={(e) => setDims(e.target.checked)} />размеры точек</label>
         <label style={{ display: 'flex', gap: 6, alignItems: 'center', color: '#fff', fontSize: 13 }}><input type="checkbox" checked={spec} onChange={(e) => setSpec(e.target.checked)} />спецификация</label>
         <span style={{ flex: 1 }} />
-        <button className="btn primary" onClick={() => window.print()}>Печать / PDF</button>
+        <button className="btn primary" onClick={doPrint}>Печать / PDF</button>
         <button className="btn" onClick={onClose}>Закрыть</button>
       </div>
       <div className="print-page">
@@ -186,7 +213,7 @@ export default function PrintSheet({ data, project, address, onClose }: { data: 
           <rect x={all.x} y={all.y} width={all.w} height={all.h} fill="#fff" />
           {data.rooms.map((r) => (<path key={r.id} d={roomRects(r).map((q) => `M${q.x} ${q.y}h${q.w}v${q.h}h${-q.w}Z`).join('')} fill="#f4f6f9" />))}
           {data.walls.map((w) => (<line key={w.id} x1={w.x1} y1={w.y1} x2={w.x2} y2={w.y2} stroke={w.type === 'bearing' ? '#2b3a4a' : '#7b8794'} strokeWidth={w.thickness} strokeLinecap="square" />))}
-          {(data.routing?.segments ?? []).map((sg) => (<polyline key={sg.id} points={sg.path.map((q) => `${q.x},${q.y}`).join(' ')} fill="none" stroke="#000" strokeWidth={all.w * 0.0012} opacity={0.7} />))}
+          {(data.routing?.segments ?? []).map((sg) => (<polyline key={sg.id} points={sg.path.map((q: Pt) => `${q.x},${q.y}`).join(' ')} fill="none" stroke="#000" strokeWidth={all.w * 0.0012} opacity={0.7} />))}
           {data.points.map((p) => {
             const kinds = blockKinds(p); const n = kinds.length; const s = sAll; const step = s * 2.1;
             const w = p.wallId ? data.walls.find((q) => q.id === p.wallId) : undefined;
@@ -204,7 +231,7 @@ export default function PrintSheet({ data, project, address, onClose }: { data: 
             </div>
           ))}
           <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 11 }}><svg width="26" height="10"><line x1="0" y1="5" x2="26" y2="5" stroke="#000" strokeWidth="1.5" /></svg>трасса кабеля</div>
-          {dims && <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 11, color: DIM }}><svg width="26" height="10"><line x1="0" y1="5" x2="26" y2="5" stroke={DIM} strokeWidth="1.5" /></svg>размерная цепь: см от внутреннего края (грани) стены; пунктир — привязка светильника к двум стенам</div>}
+          {dims && <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 11, color: DIM }}><svg width="26" height="10"><line x1="0" y1="5" x2="26" y2="5" stroke="#000" strokeWidth="1.5" /></svg>размерная цепь: см от внутреннего края (грани) стены; пунктир — привязка светильника к двум стенам</div>}
         </div>
       </div>
       {perRoom && rooms.map((r) => (
