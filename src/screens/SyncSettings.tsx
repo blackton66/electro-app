@@ -196,8 +196,8 @@ export default function SyncSettings({ onBack }: { onBack: () => void }) {
           <h2>Не найдены ключи Supabase</h2>
           <ul className="warn-text">
             <li>Создайте файл .env в корне проекта (рядом с package.json).</li>
-            <li>VITE_SUPABASE_URL=https://oaxznrnwyvboyeuguwhla.supabase.co (ваш проект, сверьте в дашборде).</li>
-            <li>VITE_SUPABASE_ANON_KEY=ключ из Settings → API → anon public.</li>
+            <li>VITE_SUPABASE_URL=https://oaxznrwyvboyeuguwhla.supabase.co (ref сверен с дашбордом; без лишних букв).</li>
+            <li>VITE_SUPABASE_ANON_KEY=ключ из Settings → API → anon public / publishable.</li>
             <li>Выполните SQL создания таблицы projects и включите Anonymous sign-in (у вас уже включён).</li>
             <li>Перезапустите npm run dev — переменные читаются при старте.</li>
           </ul>
