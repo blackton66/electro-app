@@ -1,19 +1,36 @@
-import { useMemo, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import type { PlanData } from '../model/types';
 import { KIND_LABEL, circuitColor, kindInfo } from '../model/constants';
 import { blockKinds, roomAreaM2 } from '../model/helpers';
+import { roomRects } from '../geometry/rooms';
 import { buildFaces, faceAlong, openingHeights, type ElevFace } from '../geometry/elevations';
+import { escHtml, printStandalone } from './printKit';
 
 const DIM = '#0c6e5f';
-const CSS = `@media print { body * { visibility: hidden !important; } .elev-root, .elev-root * { visibility: visible !important; } .elev-root { position: absolute !important; inset: 0; background: #fff; padding: 0; overflow: visible; } .elev-bar { display: none !important; } .elev-card { break-inside: avoid; page-break-inside: avoid; box-shadow: none !important; border: 1px solid #999 !important; margin: 0 0 8mm !important; } @page { size: A4 landscape; margin: 10mm; } }
+const CSS = `
 .elev-root { position: fixed; inset: 0; z-index: 70; background: #6b7280; overflow: auto; padding: 56px 16px 40px; }
 .elev-bar { position: fixed; top: 0; left: 0; right: 0; height: 48px; background: #1d2733; color: #fff; display: flex; align-items: center; gap: 10px; padding: 0 14px; z-index: 71; flex-wrap: wrap; }
 .elev-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(360px, 1fr)); gap: 14px; }
 .elev-grid.single { grid-template-columns: 1fr; }
 .elev-card { background: #f6f3ec; border: 1px solid #d5dde6; border-radius: 8px; overflow: hidden; box-shadow: 0 8px 26px rgba(0,0,0,.35); cursor: pointer; }
+.elev-card.map { cursor: default; background: #fff; }
 .elev-card .h { display: flex; justify-content: space-between; gap: 8px; padding: 7px 10px; font-size: 12px; font-weight: 700; color: #2b2620; background: #efe9dd; border-bottom: 1px solid #d8d0c0; }
 .elev-card .h span { font-weight: 500; color: #7a6f5d; font-size: 11px; }
 .elev-card svg { display: block; width: 100%; height: auto; }`;
+
+/* Печатный документ развёрток: портрет A4, схема стен первой карточкой на всю
+   ширину, далее сетка 2 колонки; высота svg ограничена, карточка не рвётся и
+   не налезает на соседние. */
+const ELEV_PRINT_CSS = `
+@page{size:A4 portrait;margin:10mm}
+.elev-print{display:grid;grid-template-columns:1fr 1fr;gap:4mm}
+.elev-card{background:#fff;border:1px solid #999;border-radius:4px;overflow:hidden;break-inside:avoid;page-break-inside:avoid;box-shadow:none;cursor:default}
+.elev-card .h{display:flex;justify-content:space-between;gap:6px;padding:4px 7px;font-size:10px;font-weight:700;color:#111;border-bottom:1px solid #999;background:#f2f2f2}
+.elev-card .h span{font-weight:500;color:#555;font-size:9px}
+.elev-card svg{display:block;width:100%;height:auto;max-height:118mm}
+.elev-card.map{grid-column:1 / -1}
+.elev-card.map svg{max-height:150mm}
+`;
 
 interface Box { x: number; y: number; w: number; h: number; }
 function place(items: { ax: number; ay: number; text: string; fs: number; fill: string; bold?: boolean; prefer?: [number, number][] }[], unit: number, obstacles: Box[]) {
@@ -35,6 +52,40 @@ function place(items: { ax: number; ay: number; text: string; fs: number; fill: 
     }
   }
   return placed.filter((t) => t.text);
+}
+
+/* Схема стен: план квартиры с номерами С1…СN — видно, какая развёртка где. */
+function MapSvg({ data, faces }: { data: PlanData; faces: ElevFace[] }) {
+  const ws = data.walls;
+  if (!ws.length) return <svg viewBox="0 0 10 10" />;
+  const x1 = Math.min(...ws.map((w) => Math.min(w.x1, w.x2))) - 400;
+  const y1 = Math.min(...ws.map((w) => Math.min(w.y1, w.y2))) - 400;
+  const x2 = Math.max(...ws.map((w) => Math.max(w.x1, w.x2))) + 400;
+  const y2 = Math.max(...ws.map((w) => Math.max(w.y1, w.y2))) + 400;
+  const fs = (x2 - x1) * 0.016;
+  const nums = new Set(faces.map((f) => { const m = /Стена\s*(\d+)/.exec(f.title); return m ? m[1] : ''; }).filter(Boolean));
+  return (
+    <svg viewBox={`${x1} ${y1} ${x2 - x1} ${y2 - y1}`}>
+      <rect x={x1} y={y1} width={x2 - x1} height={y2 - y1} fill="#fff" />
+      {data.rooms.map((r) => {
+        const q = roomRects(r)[0];
+        return <text key={r.id} x={q.x + q.w / 2} y={q.y + q.h / 2} fontSize={fs * 0.95} fill="#9aa3ad" textAnchor="middle">{r.name}</text>;
+      })}
+      {ws.map((w, i) => {
+        const n = String(i + 1);
+        const mx = (w.x1 + w.x2) / 2, my = (w.y1 + w.y2) / 2;
+        const has = nums.has(n);
+        return (
+          <g key={w.id}>
+            <line x1={w.x1} y1={w.y1} x2={w.x2} y2={w.y2} stroke={has ? '#c2622c' : '#7b8794'} strokeWidth={w.thickness} strokeLinecap="square" />
+            <rect x={mx - fs * 2.1} y={my - fs * 1.15} width={fs * 4.2} height={fs * 2.3} fill="#fff" opacity={0.92} stroke={has ? '#c2622c' : '#bbb'} strokeWidth={fs * 0.12} />
+            <text x={mx} y={my + fs * 0.75} fontSize={fs * 1.4} fontWeight={700} fill={has ? '#c2622c' : '#7b8794'} textAnchor="middle">С{n}</text>
+          </g>
+        );
+      })}
+      <text x={x1 + fs} y={y2 - fs} fontSize={fs * 1.05} fill="#555">СN — номер стены: развёртки «Стена N · …» относятся к этой стене; цветом выделены стены с развёртками.</text>
+    </svg>
+  );
 }
 
 function FaceSvg({ f, data, wide }: { f: ElevFace; data: PlanData; wide: boolean }) {
@@ -124,7 +175,19 @@ export default function Elevations({ data, project, onClose }: { data: PlanData;
   const [mode, setMode] = useState<'all' | 'room' | 'face'>('all');
   const [room, setRoom] = useState('');
   const [face, setFace] = useState('');
+  const gridRef = useRef<HTMLDivElement>(null);
   const list = faces.filter((f) => mode === 'room' ? (room ? f.room?.id === room : true) : mode === 'face' ? (face ? f.key === face : true) : true);
+
+  const doPrint = () => {
+    const grid = gridRef.current;
+    if (!grid) return;
+    const body = '<h1>' + escHtml(project) + ' — развертки стен</h1>'
+      + '<div class="sub">' + new Date().toLocaleString('ru-RU') + ' · граней: ' + faces.length
+      + ' · размеры в см от чистового пола и от внутреннего края стены · схема стен показывает, какая развертка где</div>'
+      + '<div class="elev-print">' + grid.innerHTML + '</div>';
+    printStandalone(body, 'Развертки — ' + project, ELEV_PRINT_CSS);
+  };
+
   return (
     <div className="elev-root">
       <style>{CSS}</style>
@@ -141,10 +204,14 @@ export default function Elevations({ data, project, onClose }: { data: PlanData;
         </select>
         <span style={{ flex: 1 }} />
         <span style={{ fontSize: 11, opacity: 0.8 }}>Размеры в см от чистового пола и от внутреннего края стены</span>
-        <button className="btn primary" onClick={() => window.print()}>Печать / PDF</button>
+        <button className="btn primary" onClick={doPrint}>Печать / PDF</button>
         <button className="btn" onClick={onClose}>Закрыть</button>
       </div>
-      <div className={mode === 'face' ? 'elev-grid single' : 'elev-grid'}>
+      <div ref={gridRef} className={mode === 'face' ? 'elev-grid single' : 'elev-grid'}>
+        <div className="elev-card map">
+          <div className="h"><span style={{ fontWeight: 700, color: '#2b2620' }}>Схема стен · нумерация разверток</span><span>какая стена — где</span></div>
+          <MapSvg data={data} faces={faces} />
+        </div>
         {list.map((f) => (
           <div key={f.key} className="elev-card" onClick={() => { setMode('face'); setFace(f.key); }}>
             <div className="h"><span style={{ fontWeight: 700, color: '#2b2620' }}>{f.title}</span><span>{f.pts.length} точек · {f.ops.length} проём. · {f.room ? KIND_LABEL[f.room.kind ?? 'living'] + ' · ' + roomAreaM2(f.room).toFixed(1) + ' м²' : 'наружная'}</span></div>

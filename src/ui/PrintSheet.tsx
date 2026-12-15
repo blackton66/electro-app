@@ -8,14 +8,17 @@ import { buildDimChains, pointDimsCm } from '../geometry/dims';
 import { calcAll } from '../calc/electric';
 import { printStandalone } from './printKit';
 
-/* Экранная раскладка листов; в печать уходит сериализованный контент листов
-   через printKit (каждый .print-page = отдельная страница A4). */
 const PRINT_CSS = `@media print { body * { visibility: hidden !important; } .print-root, .print-root * { visibility: visible !important; } .print-root { position: absolute !important; left: 0; top: 0; width: 100%; background: #fff; padding: 0; } .print-screen-bar { display: none !important; } .print-page { box-shadow: none !important; margin: 0 !important; border: none !important; width: auto !important; min-height: 0 !important; padding: 0 !important; page-break-after: always; break-after: page; } .print-page:last-child { page-break-after: auto; break-after: auto; } @page { size: A4 portrait; margin: 12mm; } } .print-root { position: fixed; inset: 0; z-index: 80; background: #6b7280; overflow: auto; padding: 60px 16px 40px; } .print-screen-bar { position: fixed; top: 0; left: 0; right: 0; height: 48px; background: #1d2733; color: #fff; display: flex; align-items: center; gap: 10px; padding: 0 14px; z-index: 90; flex-wrap: wrap; } .print-page { width: 190mm; min-height: 265mm; margin: 0 auto 18px; background: #fff; padding: 10mm; box-shadow: 0 8px 30px rgba(0,0,0,.35); } .print-h { font-size: 15px; font-weight: 700; border-bottom: 2px solid #c2622c; padding-bottom: 4px; margin-bottom: 6px; } .print-sub { font-size: 11px; color: #55636f; margin-bottom: 8px; } .print-tbl { width: 100%; border-collapse: collapse; font-size: 11px; } .print-tbl th, .print-tbl td { border: 1px solid #b9c6d2; padding: 4px 6px; text-align: left; } .print-tbl th { background: #f0f3f7; }`;
 
-/* Стили листов внутри автономного печатного документа printKit. */
+/* Печатный документ printKit: плановый лист = одна страница A4.
+   Размер/рамка применяются ТОЛЬКО к чертежу (.plan-svg); иконки легенды
+   остаются своими 26×26 без рамок. */
 const SHEET_CSS = `
 .print-page{width:auto;min-height:0;margin:0 0 12px;padding:0;border:none;box-shadow:none;page-break-after:always}
 .print-page:last-child{page-break-after:auto}
+.pg-plan{break-inside:avoid;page-break-inside:avoid}
+.print-page svg.plan-svg{display:block;border:1px solid #bbb;max-width:100%}
+.pg-plan svg.plan-svg{max-height:225mm;width:100%;height:auto}
 .print-h{font-size:14px;font-weight:700;border-bottom:2px solid #c2622c;padding-bottom:3px;margin:0 0 5px}
 .print-sub{font-size:10px;color:#555;margin:0 0 7px}
 .print-tbl{width:100%;border-collapse:collapse;font-size:10px;margin:0 0 10px}
@@ -23,7 +26,6 @@ const SHEET_CSS = `
 .print-tbl th{background:#ececec;font-size:9px;text-transform:uppercase}
 .print-tbl tr{page-break-inside:avoid}
 .print-tbl thead{display:table-header-group}
-.print-page svg{display:block;border:1px solid #bbb;max-width:100%}
 `;
 const DIM = '#0c6e5f';
 
@@ -119,10 +121,10 @@ function Sheet({ title, sub, b, data, showLabels, showDims }: { title: string; s
   const rooms = data.rooms.filter((r) => overlaps(b, rectsBounds(roomRects(r))));
   const segs = data.routing?.segments ?? [];
   return (
-    <div className="print-page">
+    <div className="print-page pg-plan">
       <div className="print-h">{title}</div>
       <div className="print-sub">{sub}</div>
-      <svg viewBox={`${b.x} ${b.y} ${b.w} ${b.h}`} width="100%" style={{ display: 'block', border: '1px solid #d5dde6' }} preserveAspectRatio="xMidYMid meet">
+      <svg className="plan-svg" viewBox={`${b.x} ${b.y} ${b.w} ${b.h}`} width="100%" style={{ display: 'block', border: '1px solid #d5dde6' }} preserveAspectRatio="xMidYMid meet">
         <rect x={b.x} y={b.y} width={b.w} height={b.h} fill="#fff" />
         {rooms.map((r) => (<path key={r.id} d={roomRects(r).map((q) => `M${q.x} ${q.y}h${q.w}v${q.h}h${-q.w}Z`).join('')} fill="#f4f6f9" stroke="none" />))}
         {walls.map((w) => {
@@ -184,8 +186,6 @@ export default function PrintSheet({ data, project, address, onClose }: { data: 
     { k: 'light', t: 'Светильник потолочный' }, { k: 'bra', t: 'Бра настенное' }, { k: 'junction', t: 'Коробка распаячная (сварка)' }, { k: 'panel', t: 'Щит' },
   ];
 
-  /* Печать: сериализуем только листы (.print-page) в автономный документ printKit —
-     каждый лист становится страницей A4, экранная панель не попадает в печать. */
   const doPrint = () => {
     const root = rootRef.current;
     if (!root) return;
@@ -206,10 +206,10 @@ export default function PrintSheet({ data, project, address, onClose }: { data: 
         <button className="btn primary" onClick={doPrint}>Печать / PDF</button>
         <button className="btn" onClick={onClose}>Закрыть</button>
       </div>
-      <div className="print-page">
+      <div className="print-page pg-plan">
         <div className="print-h">{project} — план электроснабжения</div>
         <div className="print-sub">{address ? address + ' · ' : ''}{new Date().toLocaleDateString('ru-RU')} · линий: {data.circuits.length} · точек: {data.points.length} · коробок: {data.points.filter((p) => p.kind === 'junction').length} · кабеля: {totalM} м{dims ? ' · размеры в см от внутреннего края стены, цепи вынесены за план' : ''}</div>
-        <svg viewBox={`${all.x} ${all.y} ${all.w} ${all.h}`} width="100%" style={{ display: 'block', border: '1px solid #d5dde6' }} preserveAspectRatio="xMidYMid meet">
+        <svg className="plan-svg" viewBox={`${all.x} ${all.y} ${all.w} ${all.h}`} width="100%" style={{ display: 'block', border: '1px solid #d5dde6' }} preserveAspectRatio="xMidYMid meet">
           <rect x={all.x} y={all.y} width={all.w} height={all.h} fill="#fff" />
           {data.rooms.map((r) => (<path key={r.id} d={roomRects(r).map((q) => `M${q.x} ${q.y}h${q.w}v${q.h}h${-q.w}Z`).join('')} fill="#f4f6f9" />))}
           {data.walls.map((w) => (<line key={w.id} x1={w.x1} y1={w.y1} x2={w.x2} y2={w.y2} stroke={w.type === 'bearing' ? '#2b3a4a' : '#7b8794'} strokeWidth={w.thickness} strokeLinecap="square" />))}
@@ -238,7 +238,7 @@ export default function PrintSheet({ data, project, address, onClose }: { data: 
         <Sheet key={r.id} title={`${project} — ${r.name}`} sub={`${KIND_LABEL[r.kind ?? 'living']} · ${roomAreaM2(r).toFixed(1)} м² · потолок ${r.heightMm} мм · точек в зоне: ${data.points.filter((p) => p.roomId === r.id).length}`} b={pad(rectsBounds(roomRects(r)), 900)} data={data} showLabels={labels} showDims={dims} />
       ))}
       {spec && (
-        <div className="print-page">
+        <div className="print-page pg-spec">
           <div className="print-h">{project} — спецификация линий</div>
           <div className="print-sub">Кабель указан с запасом {data.settings.reservePercent}% · опуски учтены отдельно</div>
           <table className="print-tbl">
