@@ -13,11 +13,13 @@ export default function SyncSettings({ onBack }: { onBack: () => void }) {
   const cfg = useEstimateConfig((s) => s.cfg);
   const [status, setStatus] = useState<'init' | 'ready' | 'syncing' | 'error' | 'noconf'>('init');
   const [remoteProjects, setRemoteProjects] = useState<SyncProject[]>([]);
+  const [purged, setPurged] = useState(0);
   const [log, setLog] = useState<string[]>([]);
   const [errDetail, setErrDetail] = useState('');
   const [opDetail, setOpDetail] = useState('');
 
   const addLog = (msg: string) => setLog((prev) => [...prev.slice(-16), `[${new Date().toLocaleTimeString('ru-RU')}] ${msg}`]);
+  const refreshPurged = () => setPurged(supabaseSync.purgedCount());
 
   /* Выгружаем СВЕЖУЮ копию проекта: открытая в редакторе версия (с сохранением
      dirty-правок) приоритетнее строки из IndexedDB, список — последний резерв. */
@@ -30,8 +32,7 @@ export default function SyncSettings({ onBack }: { onBack: () => void }) {
     return (await db.projects.get(id)) ?? projects.find((x) => x.id === id) ?? null;
   };
 
-  /* Пакет electrocalc.site.v1 для Android-приложения: готовится при загрузке
-     проекта в облако и пишется в колонку site той же строки. */
+  /* Пакет electrocalc.site.v1 для Android-приложения. */
   const siteOf = (p: unknown): string | null => {
     try {
       return JSON.stringify(buildSitePackage(p as ProjectFile, cfg));
@@ -41,7 +42,6 @@ export default function SyncSettings({ onBack }: { onBack: () => void }) {
     }
   };
 
-  /* Контроль для журнала: что реально ушло в пакете (потолок, смета, линии). */
   const siteMeta = (p: ProjectFile): string => {
     try {
       const pkg = buildSitePackage(p, cfg);
@@ -79,6 +79,7 @@ export default function SyncSettings({ onBack }: { onBack: () => void }) {
   const loadRemote = async () => {
     const list = await supabaseSync.listProjects();
     setRemoteProjects(list);
+    refreshPurged();
     const op = supabaseSync.getOpError();
     if (op) { setOpDetail(op); addLog('✗ Чтение списка: ' + op); }
     else addLog(`Список из облака: ${list.length} записей`);
@@ -105,6 +106,7 @@ export default function SyncSettings({ onBack }: { onBack: () => void }) {
     addLog(`Загрузка всех локальных (${projects.length})...`);
     let ok = 0;
     for (const row of projects) {
+      if (supabaseSync.isPurged(row.id)) { addLog(`↷ «${row.name}» пропущен (стёрт из облака)`); continue; }
       const p = await freshProject(row.id);
       if (!p) continue;
       if (await supabaseSync.uploadProject(p, siteOf(p))) { ok++; addLog(`✓ «${p.name}» · ${siteMeta(p)}`); }
@@ -144,14 +146,46 @@ export default function SyncSettings({ onBack }: { onBack: () => void }) {
     setStatus('ready');
   };
 
-  const deleteRemote = async (id: string) => {
-    if (!confirm('Пометить проект удалённым в облаке? Локальная копия не пострадает.')) return;
+  /* Мягкое удаление: пометка deleted=true. */
+  const markDeleted = async (id: string) => {
+    if (!confirm('Пометить проект удалённым в облаке? Строка останется, её можно стереть навсегда позже. Локальная копия не пострадает.')) return;
     setStatus('syncing');
     const ok = await supabaseSync.deleteProject(id);
     if (ok) addLog('✓ Помечен удалённым в облаке');
-    else failNote('Удаление: ' + supabaseSync.getOpError());
+    else failNote('Пометка удаления: ' + supabaseSync.getOpError());
     await loadRemote();
     setStatus('ready');
+  };
+
+  /* ПОЛНОЕ удаление строки из облака. */
+  const purgeOne = async (id: string) => {
+    if (!confirm(`Стереть проект ${id.slice(0, 8)}… из облака НАВСЕГДА? Строка (data+site) будет удалена безвозвратно. Локальная копия останется, но синхронизация больше не будет её выгружать.`)) return;
+    setStatus('syncing');
+    const ok = await supabaseSync.purgeProject(id);
+    if (ok) addLog('✖ Строка стёрта из облака навсегда');
+    else failNote('Стирание: ' + supabaseSync.getOpError());
+    await loadRemote();
+    setStatus('ready');
+  };
+
+  /* Массовое стирание помеченных удалёнными. */
+  const purgeDeleted = async () => {
+    const n = remoteProjects.filter((p) => p.deleted).length;
+    if (!n) { addLog('Нет помеченных удалёнными — стирать нечего'); return; }
+    if (!confirm(`Стереть НАВСЕГДА все помеченные удалёнными (${n} шт.)? Действие безвозвратно.`)) return;
+    setStatus('syncing');
+    const count = await supabaseSync.purgeDeleted();
+    if (count >= 0) addLog(`✖ Стёрто навсегда: ${count}`);
+    else failNote('Массовое стирание: ' + supabaseSync.getOpError());
+    await loadRemote();
+    setStatus('ready');
+  };
+
+  const clearPurged = () => {
+    if (!confirm('Сбросить список стёртых? Синхронизация снова сможет выгружать эти локальные проекты в облако.')) return;
+    supabaseSync.clearPurged();
+    refreshPurged();
+    addLog('↺ Список стёртых сброшен');
   };
 
   const statusLabel =
@@ -160,24 +194,23 @@ export default function SyncSettings({ onBack }: { onBack: () => void }) {
     status === 'syncing' ? '⏳ Синхронизация...' :
     status === 'noconf' ? '✗ Не настроен .env' : '✗ Ошибка подключения';
 
-  /* Ветка RLS проверяется ПЕРЕД веткой 42501/GRANT: ошибка upsert
-     "new row violates row-level security policy (USING expression)" тоже несёт код 42501,
-     но лечится политиками, а не GRANT'ами (строки принадлежат старой анонимной сессии). */
-  const opHint = opDetail.includes('row-level security') || opDetail.includes('USING expression')
-    ? 'RLS: строки с этими id уже лежат в таблице, но принадлежат другой анонимной сессии (старый браузер/очистка localStorage), а политики пускают только владельца. Пересоздайте политики projects: select/insert/update/delete с using (true) / with check (true) (SQL из инструкции), затем повторите загрузку — upsert перезапишет старые строки.'
-    : opDetail.includes('42501') || opDetail.includes('permission denied for table')
-      ? 'Нет табличных прав GRANT у роли authenticated. Выполните в SQL Editor: grant usage on schema public to anon, authenticated, service_role; grant select, insert, update, delete on table public.projects to authenticated; (и аналогично для anon, service_role).'
-      : opDetail.includes('does not exist') || opDetail.includes('42P01')
-        ? 'Таблица projects не создана: выполните SQL создания таблицы из инструкции в Supabase → SQL Editor.'
-        : opDetail.includes('site') && opDetail.includes('42703')
-          ? 'Нет колонки site: выполните alter table public.projects add column if not exists site text;'
-          : opDetail.includes('row-level') || opDetail.startsWith('upsert HTTP 403') || opDetail.startsWith('select HTTP 403')
-            ? 'RLS запрещает операцию: проверьте политики (SELECT/INSERT/UPDATE/DELETE USING auth.uid() = user_id).'
+  const opHint = opDetail.startsWith('delete HTTP')
+    ? 'Нет прав/политики на DELETE. Выполните в SQL Editor: grant delete on table public.projects to authenticated; create policy projects_delete on public.projects for delete to authenticated using (true);'
+    : opDetail.includes('row-level security') || opDetail.includes('USING expression')
+      ? 'RLS: строки принадлежат другой анонимной сессии, а политики пускают только владельца. Пересоздайте политики projects (select/insert/update/delete using/with check true) — SQL из инструкции.'
+      : opDetail.includes('42501') || opDetail.includes('permission denied for table')
+        ? 'Нет табличных прав GRANT. Выполните: grant usage on schema public to anon, authenticated, service_role; grant select, insert, update, delete on table public.projects to authenticated;'
+        : opDetail.includes('does not exist') || opDetail.includes('42P01')
+          ? 'Таблица projects не создана: выполните SQL создания таблицы.'
+          : opDetail.includes('site') && opDetail.includes('42703')
+            ? 'Нет колонки site: alter table public.projects add column if not exists site text;'
             : opDetail.includes('22P02') || opDetail.includes('invalid input syntax')
-              ? 'Колонка id имеет тип UUID, а id проекта другого формата: выполните ALTER TABLE projects ALTER COLUMN id TYPE text;'
+              ? 'Колонка id типа UUID, а id проекта другого формата: ALTER TABLE projects ALTER COLUMN id TYPE text;'
               : opDetail.includes('401')
                 ? 'Неверный anon key или ключ от другого проекта: сверьте .env с Settings → API.'
                 : '';
+
+  const deletedCount = remoteProjects.filter((p) => p.deleted).length;
 
   return (
     <div className="page">
@@ -196,9 +229,9 @@ export default function SyncSettings({ onBack }: { onBack: () => void }) {
           <h2>Не найдены ключи Supabase</h2>
           <ul className="warn-text">
             <li>Создайте файл .env в корне проекта (рядом с package.json).</li>
-            <li>VITE_SUPABASE_URL=https://oaxznrwyvboyeuguwhla.supabase.co (ref сверен с дашбордом; без лишних букв).</li>
+            <li>VITE_SUPABASE_URL=https://oaxznrwyvboyeuguwhla.supabase.co (ref сверен с дашбордом).</li>
             <li>VITE_SUPABASE_ANON_KEY=ключ из Settings → API → anon public / publishable.</li>
-            <li>Выполните SQL создания таблицы projects и включите Anonymous sign-in (у вас уже включён).</li>
+            <li>Выполните SQL создания таблицы projects и включите Anonymous sign-in.</li>
             <li>Перезапустите npm run dev — переменные читаются при старте.</li>
           </ul>
         </div>
@@ -235,11 +268,16 @@ export default function SyncSettings({ onBack }: { onBack: () => void }) {
           </div>
         </div>
         <div className="muted small" style={{ marginTop: 8 }}>
-          Локальных проектов: {projects.length} · в облаке (без удалённых): {remoteProjects.filter((p) => !p.deleted).length}.
-          Конфликты решаются по дате обновления: более свежая версия перезаписывает старую.
-          Вместе с проектом в облако уходит пакет site.v1 (колонка site) — Android-приложение получит готовые развёртки, привязки, щит и смету без пересчёта.
+          Локальных проектов: {projects.length} · в облаке (без удалённых): {remoteProjects.filter((p) => !p.deleted).length} · помечено удалёнными: {deletedCount}.
+          Конфликты решаются по дате обновления. Вместе с проектом в облако уходит пакет site.v1 (колонка site).
           Перед выгрузкой несохранённые правки открытого проекта сохраняются автоматически.
         </div>
+        {purged > 0 && (
+          <div className="muted small" style={{ marginTop: 6 }}>
+            Стёрто из облака и скрыто из синхронизации: <b>{purged}</b>.{' '}
+            <button className="btn mini" onClick={clearPurged}>Сбросить список стёртых</button>
+          </div>
+        )}
       </div>
 
       <div className="card">
@@ -254,7 +292,7 @@ export default function SyncSettings({ onBack }: { onBack: () => void }) {
                   <td><b>{p.name}</b></td>
                   <td>{p.address || '—'}</td>
                   <td className="num">{new Date(p.updatedAt).toLocaleString('ru-RU')}</td>
-                  <td>{rem ? (rem.deleted ? '🗑 помечен удалённым' : `✓ ${new Date(rem.updated_at).toLocaleString('ru-RU')}`) : '—'}</td>
+                  <td>{supabaseSync.isPurged(p.id) ? '✖ стёрт из облака' : rem ? (rem.deleted ? '🗑 помечен удалённым' : `✓ ${new Date(rem.updated_at).toLocaleString('ru-RU')}`) : '—'}</td>
                   <td><button className="btn mini" disabled={status !== 'ready'} onClick={() => void uploadOne(p.id)}>⬆️ Загрузить</button></td>
                 </tr>
               );
@@ -265,7 +303,14 @@ export default function SyncSettings({ onBack }: { onBack: () => void }) {
       </div>
 
       <div className="card">
-        <h2>Проекты в облаке</h2>
+        <div className="row-between">
+          <h2>Проекты в облаке</h2>
+          <div className="actions">
+            <button className="btn danger" disabled={status !== 'ready' || deletedCount === 0} onClick={() => void purgeDeleted()}>
+              🧹 Стереть помеченные удалёнными ({deletedCount})
+            </button>
+          </div>
+        </div>
         <table className="table">
           <thead><tr><th>ID</th><th>Обновлён</th><th>Статус</th><th /></tr></thead>
           <tbody>
@@ -273,12 +318,13 @@ export default function SyncSettings({ onBack }: { onBack: () => void }) {
               const local = projects.find((l) => l.id === p.id);
               return (
                 <tr key={p.id}>
-                  <td className="small">{p.id.slice(0, 8)}…</td>
+                  <td className="small">{local ? <b>{local.name}</b> : null} {p.id.slice(0, 8)}…</td>
                   <td className="num">{new Date(p.updated_at).toLocaleString('ru-RU')}</td>
-                  <td>{local ? '✓ есть локально' : p.deleted ? '🗑 удалён' : '🆕 новый для этого устройства'}</td>
+                  <td>{p.deleted ? '🗑 помечен удалённым' : local ? '✓ есть локально' : '🆕 новый для этого устройства'}</td>
                   <td className="actions">
                     {!local && !p.deleted && <button className="btn mini primary" disabled={status !== 'ready'} onClick={() => void downloadOne(p.id)}>⬇️ Скачать</button>}
-                    {!p.deleted && <button className="btn mini danger" disabled={status !== 'ready'} onClick={() => void deleteRemote(p.id)}>🗑 Удалить</button>}
+                    {!p.deleted && <button className="btn mini" disabled={status !== 'ready'} onClick={() => void markDeleted(p.id)}>🗑 Пометить</button>}
+                    <button className="btn mini danger" disabled={status !== 'ready'} onClick={() => void purgeOne(p.id)}>✖ Стереть</button>
                   </td>
                 </tr>
               );
@@ -286,6 +332,10 @@ export default function SyncSettings({ onBack }: { onBack: () => void }) {
           </tbody>
         </table>
         {remoteProjects.length === 0 && <p className="muted">В облаке пока пусто — нажмите «Загрузить все в облако».</p>}
+        <div className="muted small" style={{ marginTop: 8 }}>
+          «🗑 Пометить» — мягкое удаление (строка остаётся, скрыта из синхронизации). «✖ Стереть» — полное безвозвратное удаление строки из облака;
+          локальная копия не трогается, но повторная выгрузка блокируется, пока не сбросите список стёртых или не загрузите проект явно.
+        </div>
       </div>
 
       <div className="card">

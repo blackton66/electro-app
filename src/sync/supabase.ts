@@ -3,12 +3,15 @@
    Требуется: таблица projects (колонки id, user_id, data, site, updated_at,
    deleted), GRANT-права ролям и включённый Anonymous sign-in.
    init() и операции пишут точные причины сбоев в lastError / opError.
-   uploadProject принимает опциональный siteJson (пакет electrocalc.site.v1). */
+   uploadProject принимает опциональный siteJson (пакет electrocalc.site.v1).
+   deleteProject — мягкая пометка; purgeProject/purgeDeleted — полное удаление.
+   Реестр стёртых id (localStorage) не даёт syncAll воскресить удалённое. */
 
 const env = ((import.meta as unknown as { env?: Record<string, string | undefined> }).env ?? {});
 const SUPABASE_URL = (env.VITE_SUPABASE_URL ?? '').replace(/\/+$/, '');
 const SUPABASE_ANON_KEY = env.VITE_SUPABASE_ANON_KEY ?? '';
 const TOKEN_KEY = 'electrocalc.sb.token';
+const PURGED_KEY = 'electrocalc.sb.purged';
 
 export interface SyncProject {
   id: string;
@@ -45,6 +48,24 @@ export class SupabaseSync {
     const t = token ?? this.token ?? SUPABASE_ANON_KEY;
     return { apikey: SUPABASE_ANON_KEY, Authorization: 'Bearer ' + t, 'Content-Type': 'application/json' };
   }
+
+  /* ---------- реестр стёртых (защита от воскрешения при sync) ---------- */
+  private readPurged(): string[] {
+    try {
+      const a = JSON.parse(localStorage.getItem(PURGED_KEY) || '[]') as unknown;
+      return Array.isArray(a) ? a.filter((x): x is string => typeof x === 'string') : [];
+    } catch { return []; }
+  }
+  private writePurged(ids: string[]): void {
+    try { localStorage.setItem(PURGED_KEY, JSON.stringify(ids)); } catch { /* quota */ }
+  }
+  isPurged(id: string): boolean { return this.readPurged().includes(id); }
+  purgedCount(): number { return this.readPurged().length; }
+  clearPurged(): void { this.writePurged([]); }
+  private addPurged(ids: string[]): void {
+    const s = new Set(this.readPurged()); ids.forEach((i) => s.add(i)); this.writePurged([...s]);
+  }
+  private removePurged(id: string): void { this.writePurged(this.readPurged().filter((x) => x !== id)); }
 
   private async probe(): Promise<string> {
     try {
@@ -138,7 +159,7 @@ export class SupabaseSync {
       this.opError = 'сеть: ' + (e instanceof Error ? e.message : String(e));
       return false;
     }
-    if (r.ok) return true;
+    if (r.ok) { this.removePurged(id); return true; }
     const text = await r.text().catch(() => '');
     this.opError = 'upsert HTTP ' + r.status + ': ' + text.slice(0, 220);
     return false;
@@ -149,7 +170,6 @@ export class SupabaseSync {
     if (!this.userId) return null;
     const url = SUPABASE_URL + '/rest/v1/projects?select=data'
       + '&id=eq.' + encodeURIComponent(id)
-      + '&user_id=eq.' + encodeURIComponent(this.userId)
       + '&deleted=eq.false';
     let r: Response | null = null;
     try { r = await fetch(url, { headers: this.h() }); } catch (e) { this.opError = 'сеть: ' + (e instanceof Error ? e.message : String(e)); return null; }
@@ -167,7 +187,6 @@ export class SupabaseSync {
     this.opError = '';
     if (!this.userId) return [];
     const url = SUPABASE_URL + '/rest/v1/projects?select=id,user_id,updated_at,deleted'
-      + '&user_id=eq.' + encodeURIComponent(this.userId)
       + '&order=updated_at.desc';
     let r: Response | null = null;
     try { r = await fetch(url, { headers: this.h() }); } catch (e) { this.opError = 'сеть: ' + (e instanceof Error ? e.message : String(e)); return []; }
@@ -180,12 +199,12 @@ export class SupabaseSync {
     return Array.isArray(arr) ? arr : [];
   }
 
+  /* Мягкое удаление: пометка deleted=true (строка остаётся, можно стереть позже). */
   async deleteProject(id: string): Promise<boolean> {
     this.opError = '';
     if (!this.userId) return false;
     const url = SUPABASE_URL + '/rest/v1/projects'
-      + '?id=eq.' + encodeURIComponent(id)
-      + '&user_id=eq.' + encodeURIComponent(this.userId);
+      + '?id=eq.' + encodeURIComponent(id);
     let r: Response | null = null;
     try {
       r = await fetch(url, {
@@ -200,8 +219,42 @@ export class SupabaseSync {
     return false;
   }
 
-  /* Двусторонняя синхронизация. siteOf — фабрика пакета site.v1 для проекта
-     (передаётся из UI, чтобы модуль синхронизации не тянул расчёты). */
+  /* ПОЛНОЕ удаление строки из облака (data+site), безвозвратно. */
+  async purgeProject(id: string): Promise<boolean> {
+    this.opError = '';
+    if (!this.userId) { this.opError = 'нет сессии (init не выполнен)'; return false; }
+    const url = SUPABASE_URL + '/rest/v1/projects?id=eq.' + encodeURIComponent(id);
+    let r: Response | null = null;
+    try {
+      r = await fetch(url, { method: 'DELETE', headers: { ...this.h(), Prefer: 'return=minimal' } });
+    } catch (e) { this.opError = 'сеть: ' + (e instanceof Error ? e.message : String(e)); return false; }
+    if (r.ok) { this.addPurged([id]); return true; }
+    const text = await r.text().catch(() => '');
+    this.opError = 'delete HTTP ' + r.status + ': ' + text.slice(0, 220);
+    return false;
+  }
+
+  /* Массовое полное удаление всех помеченных deleted=true. Возвращает count, -1 при ошибке. */
+  async purgeDeleted(): Promise<number> {
+    this.opError = '';
+    if (!this.userId) { this.opError = 'нет сессии (init не выполнен)'; return -1; }
+    const list = await this.listProjects();
+    if (this.opError) return -1;
+    const ids = list.filter((p) => p.deleted).map((p) => p.id);
+    if (!ids.length) return 0;
+    const url = SUPABASE_URL + '/rest/v1/projects?id=in.(' + ids.map(encodeURIComponent).join(',') + ')';
+    let r: Response | null = null;
+    try {
+      r = await fetch(url, { method: 'DELETE', headers: { ...this.h(), Prefer: 'return=minimal' } });
+    } catch (e) { this.opError = 'сеть: ' + (e instanceof Error ? e.message : String(e)); return -1; }
+    if (r.ok) { this.addPurged(ids); return ids.length; }
+    const text = await r.text().catch(() => '');
+    this.opError = 'delete HTTP ' + r.status + ': ' + text.slice(0, 220);
+    return -1;
+  }
+
+  /* Двусторонняя синхронизация. siteOf — фабрика пакета site.v1 для проекта.
+     Стёртые из облака id (purged) не выгружаются повторно. */
   async syncAll(
     localProjects: { id: string; updatedAt: number }[],
     siteOf?: (p: unknown) => string | null,
@@ -214,6 +267,7 @@ export class SupabaseSync {
     let errors = 0;
     const downloaded: unknown[] = [];
     for (const local of localProjects) {
+      if (this.isPurged(local.id)) continue;
       const rem = remoteMap.get(local.id);
       const isNewer = !rem || new Date(local.updatedAt).getTime() > new Date(rem.updated_at).getTime();
       if (!rem || isNewer) {
