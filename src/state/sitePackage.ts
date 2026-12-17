@@ -8,10 +8,8 @@ import { pointDimsCm } from '../geometry/dims';
 import { deviceRating, displayName, visibleDevices } from '../calc/panel';
 import { circuitInfo, kindInfo, KIND_LABEL } from '../model/constants';
 import { roomAreaM2 } from '../model/helpers';
+import { buildSheets } from './sheetsSvg';
 
-/* Схема пакета для Android-приложения на объекте.
-   Всё в мм / ₽ / штуках; коды типов дублируются label'ами.
-   Версионируется полем schema: 'electrocalc.site.v1'. */
 export const SITE_SCHEMA = 'electrocalc.site.v1';
 
 export interface SitePackage {
@@ -54,6 +52,7 @@ export interface SitePackage {
     ops: { id: string; kind: string; along: number; width: number; sill: number; head: number; }[];
   }[];
   dims: { id: string; name: string; onWall: boolean; wallName: string; c1: number; c2: number; heightMm: number; }[];
+  sheets?: { plan: string; iso: string; generatedAt: number } | null;
 }
 
 export function buildSitePackage(p: ProjectFile, cfg: EstimateConfig): SitePackage {
@@ -61,8 +60,6 @@ export function buildSitePackage(p: ProjectFile, cfg: EstimateConfig): SitePacka
   const calcs = calcAll(data);
   const eff = resolveEstimate(data.estimate, cfg);
   const comp = composeEstimate(data, calcs, eff);
-  /* FIX: ручная смета заказа пуста (строки не выбирали) — Android получал нули.
-     В этом случае кладём в пакет полный авторасчёт проекта. */
   const est = comp.lines.length > 0 ? comp : buildEstimate(data, calcs, eff);
   const faces = buildFaces(data);
   const roomName = (id: string) => data.rooms.find((r) => r.id === id)?.name ?? '';
@@ -94,6 +91,9 @@ export function buildSitePackage(p: ProjectFile, cfg: EstimateConfig): SitePacka
     }));
   const modulesTotal = panelRows.reduce((s, r) => s + r.modules, 0);
   const enclosure = [12, 18, 24, 36, 54, 72].find((m) => m >= modulesTotal + 4) ?? 72;
+
+  let sheets: SitePackage['sheets'] = null;
+  try { sheets = buildSheets(data); } catch { sheets = null; }
 
   return {
     schema: SITE_SCHEMA,
@@ -128,8 +128,6 @@ export function buildSitePackage(p: ProjectFile, cfg: EstimateConfig): SitePacka
         circuitId: pt.circuitId, circuitName: circName(pt.circuitId),
         switchId: pt.switchId, switchPost: Number(pt.switchPost) || 0, key: Number(pt.key) || 1,
       })),
-      /* Явные приведения типов: поля CircuitCalc приводятся к интерфейсу пакета
-         независимо от версий electric.ts; ks берётся с линии (c.circuit.ks). */
       circuits: calcs.map((c) => ({
         id: c.circuit.id,
         name: String(c.circuit.name),
@@ -187,6 +185,7 @@ export function buildSitePackage(p: ProjectFile, cfg: EstimateConfig): SitePacka
       const d = pointDimsCm(data, pt);
       return { id: pt.id, name: pt.name, onWall: Boolean(d.onWall), wallName: String(d.wallName ?? ''), c1: Number(d.c1) || 0, c2: Number(d.c2) || 0, heightMm: Number(pt.heightMm) || 0 };
     }),
+    sheets,
   };
 }
 
