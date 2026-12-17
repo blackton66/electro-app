@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import type { ProjectFile } from '../model/types';
 import { useAppStore } from '../state/store';
 import { BUILD } from '../model/constants';
@@ -8,6 +8,7 @@ import { useTelegram } from '../state/telegram';
 import { backupFileName, exportBackup, importBackup } from '../state/backup';
 import EstimateSettings from './EstimateSettings';
 import SyncSettings from './SyncSettings';
+import Snapshots from '../ui/Snapshots';
 
 export default function ProjectsList() {
   const projects = useAppStore((s) => s.projects);
@@ -18,6 +19,7 @@ export default function ProjectsList() {
   const lastDeleted = useAppStore((s) => s.lastDeleted);
   const importProject = useAppStore((s) => s.importProject);
   const loadList = useAppStore((s) => s.loadList);
+  const saveCurrent = useAppStore((s) => s.saveCurrent);
   const cfg = useEstimateConfig((s) => s.cfg);
   const def = useProjectDefaults((s) => s.def);
   const patchDef = useProjectDefaults((s) => s.patch);
@@ -25,6 +27,7 @@ export default function ProjectsList() {
   const recipients = useTelegram((s) => s.recipients);
   const [settings, setSettings] = useState(false);
   const [syncOpen, setSyncOpen] = useState(false);
+  const [snapFor, setSnapFor] = useState<string | null>(null);
   const [name, setName] = useState('');
   const [addr, setAddr] = useState('');
   const [type, setType] = useState('Квартира');
@@ -35,6 +38,17 @@ export default function ProjectsList() {
   const [showDefaults, setShowDefaults] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
   const backupRef = useRef<HTMLInputElement>(null);
+
+  /* Сохраняем несохранённые правки при сворачивании/закрытии вкладки. */
+  useEffect(() => {
+    const onHide = () => { if (document.visibilityState === 'hidden' && useAppStore.getState().dirty) void saveCurrent(); };
+    document.addEventListener('visibilitychange', onHide);
+    window.addEventListener('beforeunload', onHide);
+    return () => {
+      document.removeEventListener('visibilitychange', onHide);
+      window.removeEventListener('beforeunload', onHide);
+    };
+  }, [saveCurrent]);
 
   const types = useMemo(() => ['Все', ...Array.from(new Set(projects.map((p) => p.objectType || 'Другое')))], [projects]);
   const shown = useMemo(() => {
@@ -122,6 +136,7 @@ export default function ProjectsList() {
         <div className="muted small" style={{ marginTop: 6 }}>
           Данные хранятся локально (IndexedDB + localStorage). «Полный бэкап» — все проекты и настройки одним файлом;
           «☁️ Синхронизация» — обмен через Supabase между компьютерами и приложением (пакет site.v1 в колонке site).
+          Правки сохраняются автоматически через 1.5 с и при сворачивании вкладки; история версий — кнопка 📸 у проекта.
           {busy ? <b> {busy}</b> : null}
         </div>
       </div>
@@ -213,6 +228,7 @@ export default function ProjectsList() {
                   <td className="actions">
                     <button className="btn primary" onClick={() => void openProject(p.id)}>Открыть</button>
                     <button className="btn" onClick={() => download(p)}>Экспорт</button>
+                    <button className="btn" title="История версий" onClick={() => setSnapFor(p.id)}>📸</button>
                     <button className="btn danger" onClick={() => { if (confirm(`Удалить "${p.name}"? Действие можно отменить.`)) void deleteProject(p.id); }}>Удалить</button>
                   </td>
                 </tr>
@@ -229,6 +245,7 @@ export default function ProjectsList() {
           <button className="btn mini" onClick={() => void restoreDeleted()}>Вернуть</button>
         </div>
       )}
+      {snapFor && <Snapshots projectId={snapFor} onClose={() => setSnapFor(null)} />}
     </div>
   );
 }
