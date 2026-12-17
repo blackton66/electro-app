@@ -52,7 +52,7 @@ export interface SitePackage {
     ops: { id: string; kind: string; along: number; width: number; sill: number; head: number; }[];
   }[];
   dims: { id: string; name: string; onWall: boolean; wallName: string; c1: number; c2: number; heightMm: number; }[];
-  sheets?: { plan: string; iso: string; generatedAt: number } | null;
+  sheets?: { plan: string; generatedAt: number } | null;
 }
 
 export function buildSitePackage(p: ProjectFile, cfg: EstimateConfig): SitePackage {
