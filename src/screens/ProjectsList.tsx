@@ -9,6 +9,7 @@ import { backupFileName, exportBackup, importBackup } from '../state/backup';
 import EstimateSettings from './EstimateSettings';
 import SyncSettings from './SyncSettings';
 import Snapshots from '../ui/Snapshots';
+import PurchaseList from './PurchaseList';
 
 export default function ProjectsList() {
   const projects = useAppStore((s) => s.projects);
@@ -28,6 +29,7 @@ export default function ProjectsList() {
   const [settings, setSettings] = useState(false);
   const [syncOpen, setSyncOpen] = useState(false);
   const [snapFor, setSnapFor] = useState<string | null>(null);
+  const [purchaseFor, setPurchaseFor] = useState<string | null>(null);
   const [name, setName] = useState('');
   const [addr, setAddr] = useState('');
   const [type, setType] = useState('Квартира');
@@ -62,6 +64,7 @@ export default function ProjectsList() {
 
   if (settings) return <EstimateSettings onBack={() => setSettings(false)} />;
   if (syncOpen) return <SyncSettings onBack={() => setSyncOpen(false)} />;
+  if (purchaseFor) return <PurchaseList projectId={purchaseFor} onBack={() => setPurchaseFor(null)} />;
 
   const download = (p: ProjectFile) => {
     const a = document.createElement('a');
@@ -136,7 +139,7 @@ export default function ProjectsList() {
         <div className="muted small" style={{ marginTop: 6 }}>
           Данные хранятся локально (IndexedDB + localStorage). «Полный бэкап» — все проекты и настройки одним файлом;
           «☁️ Синхронизация» — обмен через Supabase между компьютерами и приложением (пакет site.v1 в колонке site).
-          Правки сохраняются автоматически через 1.5 с и при сворачивании вкладки; история версий — кнопка 📸 у проекта.
+          Правки сохраняются автоматически через 1.5 с и при сворачивании вкладки; история версий — 📸, лист закупки и маржа — 🛒 у проекта.
           {busy ? <b> {busy}</b> : null}
         </div>
       </div>
@@ -228,6 +231,7 @@ export default function ProjectsList() {
                   <td className="actions">
                     <button className="btn primary" onClick={() => void openProject(p.id)}>Открыть</button>
                     <button className="btn" onClick={() => download(p)}>Экспорт</button>
+                    <button className="btn" title="Лист закупки и маржа" onClick={() => setPurchaseFor(p.id)}>🛒</button>
                     <button className="btn" title="История версий" onClick={() => setSnapFor(p.id)}>📸</button>
                     <button className="btn danger" onClick={() => { if (confirm(`Удалить "${p.name}"? Действие можно отменить.`)) void deleteProject(p.id); }}>Удалить</button>
                   </td>
