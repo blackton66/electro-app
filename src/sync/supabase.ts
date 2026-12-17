@@ -1,11 +1,9 @@
 /* Синхронизация с Supabase БЕЗ SDK: чистый fetch к GoTrue (/auth/v1) и
    PostgREST (/rest/v1). Нет npm-зависимости — работает в браузере и Electron.
-   Требуется: таблица projects (колонки id, user_id, data, site, updated_at,
-   deleted), GRANT-права ролям и включённый Anonymous sign-in.
-   init() и операции пишут точные причины сбоев в lastError / opError.
-   uploadProject принимает опциональный siteJson (пакет electrocalc.site.v1).
-   deleteProject — мягкая пометка; purgeProject/purgeDeleted — полное удаление.
-   Реестр стёртых id (localStorage) не даёт syncAll воскресить удалённое. */
+   Требуется: таблица projects (id, user_id, data, site, updated_at, deleted),
+   GRANT-права ролям и включённый Anonymous sign-in.
+   deleteProject — мягкая пометка; restoreProject — возврат из корзины;
+   purgeProject/purgeDeleted — полное удаление; реестр стёртых id не даёт воскресить. */
 
 const env = ((import.meta as unknown as { env?: Record<string, string | undefined> }).env ?? {});
 const SUPABASE_URL = (env.VITE_SUPABASE_URL ?? '').replace(/\/+$/, '');
@@ -36,20 +34,16 @@ export class SupabaseSync {
     return Boolean(SUPABASE_URL && SUPABASE_ANON_KEY);
   }
 
-  getLastError(): string {
-    return this.lastError;
-  }
-
-  getOpError(): string {
-    return this.opError;
-  }
+  getLastError(): string { return this.lastError; }
+  getOpError(): string { return this.opError; }
+  getUserId(): string | null { return this.userId; }
 
   private h(token?: string | null): Record<string, string> {
     const t = token ?? this.token ?? SUPABASE_ANON_KEY;
     return { apikey: SUPABASE_ANON_KEY, Authorization: 'Bearer ' + t, 'Content-Type': 'application/json' };
   }
 
-  /* ---------- реестр стёртых (защита от воскрешения при sync) ---------- */
+  /* ---------- реестр стёртых ---------- */
   private readPurged(): string[] {
     try {
       const a = JSON.parse(localStorage.getItem(PURGED_KEY) || '[]') as unknown;
@@ -134,7 +128,17 @@ export class SupabaseSync {
     return false;
   }
 
-  /* siteJson — сериализованный пакет electrocalc.site.v1 (может быть null). */
+  /* Выход из текущей anon-сессии (токен сбрасывается). */
+  async signOut(): Promise<void> {
+    const t = this.token;
+    this.token = null;
+    this.userId = null;
+    try { localStorage.removeItem(TOKEN_KEY); } catch { /* ignore */ }
+    if (t) {
+      try { await fetch(SUPABASE_URL + '/auth/v1/logout', { method: 'POST', headers: this.h(t) }); } catch { /* ignore */ }
+    }
+  }
+
   async uploadProject(project: unknown, siteJson?: string | null): Promise<boolean> {
     this.opError = '';
     if (!this.userId) { this.opError = 'нет сессии (init не выполнен)'; return false; }
@@ -199,12 +203,11 @@ export class SupabaseSync {
     return Array.isArray(arr) ? arr : [];
   }
 
-  /* Мягкое удаление: пометка deleted=true (строка остаётся, можно стереть позже). */
+  /* Мягкое удаление (корзина). */
   async deleteProject(id: string): Promise<boolean> {
     this.opError = '';
     if (!this.userId) return false;
-    const url = SUPABASE_URL + '/rest/v1/projects'
-      + '?id=eq.' + encodeURIComponent(id);
+    const url = SUPABASE_URL + '/rest/v1/projects?id=eq.' + encodeURIComponent(id);
     let r: Response | null = null;
     try {
       r = await fetch(url, {
@@ -219,7 +222,25 @@ export class SupabaseSync {
     return false;
   }
 
-  /* ПОЛНОЕ удаление строки из облака (data+site), безвозвратно. */
+  /* Возврат из корзины. */
+  async restoreProject(id: string): Promise<boolean> {
+    this.opError = '';
+    if (!this.userId) return false;
+    const url = SUPABASE_URL + '/rest/v1/projects?id=eq.' + encodeURIComponent(id);
+    let r: Response | null = null;
+    try {
+      r = await fetch(url, {
+        method: 'PATCH',
+        headers: { ...this.h(), Prefer: 'return=minimal' },
+        body: JSON.stringify({ deleted: false, updated_at: new Date().toISOString() }),
+      });
+    } catch (e) { this.opError = 'сеть: ' + (e instanceof Error ? e.message : String(e)); return false; }
+    if (r.ok) { this.removePurged(id); return true; }
+    const text = await r.text().catch(() => '');
+    this.opError = 'patch HTTP ' + r.status + ': ' + text.slice(0, 220);
+    return false;
+  }
+
   async purgeProject(id: string): Promise<boolean> {
     this.opError = '';
     if (!this.userId) { this.opError = 'нет сессии (init не выполнен)'; return false; }
@@ -234,7 +255,6 @@ export class SupabaseSync {
     return false;
   }
 
-  /* Массовое полное удаление всех помеченных deleted=true. Возвращает count, -1 при ошибке. */
   async purgeDeleted(): Promise<number> {
     this.opError = '';
     if (!this.userId) { this.opError = 'нет сессии (init не выполнен)'; return -1; }
@@ -253,8 +273,6 @@ export class SupabaseSync {
     return -1;
   }
 
-  /* Двусторонняя синхронизация. siteOf — фабрика пакета site.v1 для проекта.
-     Стёртые из облака id (purged) не выгружаются повторно. */
   async syncAll(
     localProjects: { id: string; updatedAt: number }[],
     siteOf?: (p: unknown) => string | null,

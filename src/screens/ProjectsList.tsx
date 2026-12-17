@@ -3,6 +3,7 @@ import type { ProjectFile } from '../model/types';
 import { useAppStore } from '../state/store';
 import { BUILD } from '../model/constants';
 import { useEstimateConfig } from '../state/estimateStore';
+import { useProjectDefaults } from '../state/projectDefaults';
 import { useTelegram } from '../state/telegram';
 import { backupFileName, exportBackup, importBackup } from '../state/backup';
 import EstimateSettings from './EstimateSettings';
@@ -18,6 +19,9 @@ export default function ProjectsList() {
   const importProject = useAppStore((s) => s.importProject);
   const loadList = useAppStore((s) => s.loadList);
   const cfg = useEstimateConfig((s) => s.cfg);
+  const def = useProjectDefaults((s) => s.def);
+  const patchDef = useProjectDefaults((s) => s.patch);
+  const resetDef = useProjectDefaults((s) => s.reset);
   const recipients = useTelegram((s) => s.recipients);
   const [settings, setSettings] = useState(false);
   const [syncOpen, setSyncOpen] = useState(false);
@@ -28,6 +32,7 @@ export default function ProjectsList() {
   const [sort, setSort] = useState<'updated' | 'name' | 'size'>('updated');
   const [filter, setFilter] = useState('Все');
   const [busy, setBusy] = useState('');
+  const [showDefaults, setShowDefaults] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
   const backupRef = useRef<HTMLInputElement>(null);
 
@@ -112,18 +117,20 @@ export default function ProjectsList() {
         <div className="muted small">
           Заданы цены: {Object.keys(cfg.prices).length} материалов и {Object.keys(cfg.workPrices).length} работ · общих строк: {cfg.custom.length} ·
           избранных: {cfg.favorites.length} · наценка {cfg.markupPercent}% · работы ×{cfg.laborK.toFixed(2)} · НДС {cfg.vatPercent}% · получателей Telegram: {recipients.length}.
-          Эти значения применяются ко всем заказам; в заказе их можно переопределить под конкретный запрос. Открыть и изменить — кнопка «Смета по умолчанию» в шапке.
+          Эти значения применяются ко всем заказам; в заказе их можно переопределить под конкретный запрос.
         </div>
         <div className="muted small" style={{ marginTop: 6 }}>
-          Данные хранятся локально (IndexedDB + localStorage). «Полный бэкап» — все проекты и настройки одним файлом для переноса;
-          «☁️ Синхронизация» — обмен через вашу базу Supabase между компьютерами и приложением: вместе с проектом в облако уходит
-          готовый пакет electrocalc.site.v1 (колонка site) для Android-приложения.
+          Данные хранятся локально (IndexedDB + localStorage). «Полный бэкап» — все проекты и настройки одним файлом;
+          «☁️ Синхронизация» — обмен через Supabase между компьютерами и приложением (пакет site.v1 в колонке site).
           {busy ? <b> {busy}</b> : null}
         </div>
       </div>
 
       <div className="card">
-        <h2>Новый проект</h2>
+        <div className="row-between">
+          <h2>Новый проект</h2>
+          <button className="btn" onClick={() => setShowDefaults((v) => !v)}>{showDefaults ? 'Скрыть defaults' : '⚙️ Defaults нового проекта'}</button>
+        </div>
         <div className="form-row">
           <label>Название<input value={name} onChange={(e) => setName(e.target.value)} placeholder="Квартира на Монтажной" /></label>
           <label>Адрес<input value={addr} onChange={(e) => setAddr(e.target.value)} placeholder="ул. Монтажная, 12" /></label>
@@ -134,6 +141,38 @@ export default function ProjectsList() {
           </label>
           <button className="btn primary" onClick={() => void create()}>Создать и открыть</button>
         </div>
+        {showDefaults && (
+          <div style={{ marginTop: 12, borderTop: '1px solid #e6dfd2', paddingTop: 12 }}>
+            <div className="muted small" style={{ marginBottom: 8 }}>
+              Значения по умолчанию для новых проектов (и для полей, отсутствующих при импорте). Сохраняются в браузере.
+              Текущие проекты не меняются — у каждого свои настройки в «Параметры объекта».
+            </div>
+            <div className="form-row">
+              <label>Потолок, мм<input type="number" min={2000} value={def.ceilingMm} onChange={(e) => patchDef({ ceilingMm: Number(e.target.value) || 2700 })} /></label>
+              <label>Отступ от стены, мм<input type="number" min={50} max={600} value={def.wallOffsetMm} onChange={(e) => patchDef({ wallOffsetMm: Number(e.target.value) || 200 })} /></label>
+              <label>Напряжение, В<input type="number" min={100} value={def.voltage} onChange={(e) => patchDef({ voltage: Number(e.target.value) || 230 })} /></label>
+              <label>Запас, %<input type="number" min={0} value={def.reservePercent} onChange={(e) => patchDef({ reservePercent: Number(e.target.value) || 0 })} /></label>
+            </div>
+            <div className="form-row" style={{ marginTop: 8 }}>
+              <label>Режим трасс
+                <select value={def.routeMode} onChange={(e) => patchDef({ routeMode: e.target.value as 'boxes' | 'direct' | 'manual' })}>
+                  <option value="boxes">через коробки</option>
+                  <option value="direct">напрямую</option>
+                  <option value="manual">вручную</option>
+                </select>
+              </label>
+              <label>Толщина новой стены, мм<input type="number" min={40} value={def.newWallThicknessMm} onChange={(e) => patchDef({ newWallThicknessMm: Number(e.target.value) || 100 })} /></label>
+              <label>Тип новой стены
+                <select value={def.newWallType} onChange={(e) => patchDef({ newWallType: e.target.value as 'partition' | 'bearing' })}>
+                  <option value="partition">перегородка</option>
+                  <option value="bearing">несущая</option>
+                </select>
+              </label>
+              <label>Мин. площадь зоны, м²<input type="number" min={0.3} max={20} step={0.1} value={def.minRoomAreaM2} onChange={(e) => patchDef({ minRoomAreaM2: Number(e.target.value) || 1.5 })} /></label>
+              <button className="btn" onClick={() => { if (confirm('Сбросить defaults к заводским?')) resetDef(); }}>Сбросить</button>
+            </div>
+          </div>
+        )}
       </div>
 
       <div className="card">

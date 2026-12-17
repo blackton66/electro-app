@@ -3,6 +3,7 @@ import { newId, resizeKeys } from './helpers';
 import { circuitInfo, kindInfo } from './constants';
 import { migrateWalls, rebindPoints, wallLen, weldWalls } from '../geometry/walls';
 import { autoRooms, roomsNearPoint } from '../geometry/rooms';
+import { getProjectDefaults } from '../state/projectDefaults';
 
 const PANEL_KIND_SET: PanelDeviceKind[] = ['main', 'breaker', 'rcd', 'diff', 'spd', 'relay', 'meter', 'terminal', 'space'];
 function normalizePanel(p: PanelConfig | undefined): PanelConfig | undefined {
@@ -38,20 +39,21 @@ function normalizePanel(p: PanelConfig | undefined): PanelConfig | undefined {
 
 export function normalizePlanData(d: Partial<PlanData> | undefined): PlanData {
   const s = d ?? {};
+  const def = getProjectDefaults();
   const settings: ProjectSettings = {
-    ceilingMm: 2700, wallOffsetMm: 200, reservePercent: 10, voltage: 230, maxBoxCables: 4,
-    routeMode: 'boxes', routeCellMm: 100, newWallThicknessMm: 100, newWallType: 'partition', minRoomAreaM2: 1.5,
+    ceilingMm: def.ceilingMm, wallOffsetMm: def.wallOffsetMm, reservePercent: def.reservePercent, voltage: def.voltage, maxBoxCables: 4,
+    routeMode: def.routeMode, routeCellMm: 100, newWallThicknessMm: def.newWallThicknessMm, newWallType: def.newWallType, minRoomAreaM2: def.minRoomAreaM2,
     ...(s.settings ?? {}),
   };
-  settings.ceilingMm = Math.max(2000, Number(settings.ceilingMm) || 2700);
-  settings.voltage = Math.max(100, Number(settings.voltage) || 230);
-  settings.wallOffsetMm = Math.min(600, Math.max(50, Number(settings.wallOffsetMm) || 200));
+  settings.ceilingMm = Math.max(2000, Number(settings.ceilingMm) || def.ceilingMm);
+  settings.voltage = Math.max(100, Number(settings.voltage) || def.voltage);
+  settings.wallOffsetMm = Math.min(600, Math.max(50, Number(settings.wallOffsetMm) || def.wallOffsetMm));
   settings.reservePercent = Math.max(0, Number(settings.reservePercent) || 0);
   settings.routeCellMm = Math.min(200, Math.max(50, Number(settings.routeCellMm) || 100));
-  settings.newWallThicknessMm = Math.max(40, Number(settings.newWallThicknessMm) || 100);
+  settings.newWallThicknessMm = Math.max(40, Number(settings.newWallThicknessMm) || def.newWallThicknessMm);
   settings.maxBoxCables = Math.min(6, Math.max(3, Number(settings.maxBoxCables) || 4));
-  settings.minRoomAreaM2 = Math.min(20, Math.max(0.3, Number(settings.minRoomAreaM2) || 1.5));
-  settings.routeMode = (['boxes', 'direct', 'manual'].includes(settings.routeMode) ? settings.routeMode : 'boxes') as RouteMode;
+  settings.minRoomAreaM2 = Math.min(20, Math.max(0.3, Number(settings.minRoomAreaM2) || def.minRoomAreaM2));
+  settings.routeMode = (['boxes', 'direct', 'manual'].includes(settings.routeMode) ? settings.routeMode : def.routeMode) as RouteMode;
 
   let rooms: Room[] = (s.rooms ?? []).filter(Boolean).map((r) => ({ ...{ heightMm: settings.ceilingMm, kind: 'living' as RoomKind }, ...r }));
   const raw: Wall[] = migrateWalls(rooms, s.walls).filter(Boolean).map((w) => ({
@@ -148,8 +150,7 @@ export function normalizePlanData(d: Partial<PlanData> | undefined): PlanData {
     if (!changed) break;
   }
 
-  /* Блок сметы заказа (inputM, picked, manual, локальные цены/имена/скрытия) переносится как есть:
-     раньше normalize его терял, и правки заказа пропадали после выхода из проекта. */
+  /* Блок сметы заказа (inputM, picked, manual, локальные цены/имена/скрытия) переносится как есть. */
   return {
     walls, openings, rooms, points, circuits, links, routing: s.routing ?? null, settings,
     panel: normalizePanel(s.panel),
