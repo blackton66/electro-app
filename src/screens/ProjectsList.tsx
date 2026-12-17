@@ -10,6 +10,7 @@ import EstimateSettings from './EstimateSettings';
 import SyncSettings from './SyncSettings';
 import Snapshots from '../ui/Snapshots';
 import PurchaseList from './PurchaseList';
+import Works from './Works';
 
 export default function ProjectsList() {
   const projects = useAppStore((s) => s.projects);
@@ -28,6 +29,7 @@ export default function ProjectsList() {
   const recipients = useTelegram((s) => s.recipients);
   const [settings, setSettings] = useState(false);
   const [syncOpen, setSyncOpen] = useState(false);
+  const [worksOpen, setWorksOpen] = useState(false);
   const [snapFor, setSnapFor] = useState<string | null>(null);
   const [purchaseFor, setPurchaseFor] = useState<string | null>(null);
   const [name, setName] = useState('');
@@ -41,7 +43,6 @@ export default function ProjectsList() {
   const fileRef = useRef<HTMLInputElement>(null);
   const backupRef = useRef<HTMLInputElement>(null);
 
-  /* Сохраняем несохранённые правки при сворачивании/закрытии вкладки. */
   useEffect(() => {
     const onHide = () => { if (document.visibilityState === 'hidden' && useAppStore.getState().dirty) void saveCurrent(); };
     document.addEventListener('visibilitychange', onHide);
@@ -64,6 +65,7 @@ export default function ProjectsList() {
 
   if (settings) return <EstimateSettings onBack={() => setSettings(false)} />;
   if (syncOpen) return <SyncSettings onBack={() => setSyncOpen(false)} />;
+  if (worksOpen) return <Works onBack={() => setWorksOpen(false)} />;
   if (purchaseFor) return <PurchaseList projectId={purchaseFor} onBack={() => setPurchaseFor(null)} />;
 
   const download = (p: ProjectFile) => {
@@ -119,6 +121,7 @@ export default function ProjectsList() {
           <p className="muted">План помещений · стены и проёмы · автотрассы кабелей · щит, смета и отправка заказчику</p>
         </div>
         <div className="spacer" />
+        <button className="btn" onClick={() => setWorksOpen(true)}>📒 Учёт работ</button>
         <button className="btn" onClick={() => setSyncOpen(true)}>☁️ Синхронизация</button>
         <button className="btn primary" onClick={() => setSettings(true)}>Смета по умолчанию</button>
       </header>
@@ -134,12 +137,10 @@ export default function ProjectsList() {
         <div className="muted small">
           Заданы цены: {Object.keys(cfg.prices).length} материалов и {Object.keys(cfg.workPrices).length} работ · общих строк: {cfg.custom.length} ·
           избранных: {cfg.favorites.length} · наценка {cfg.markupPercent}% · работы ×{cfg.laborK.toFixed(2)} · НДС {cfg.vatPercent}% · получателей Telegram: {recipients.length}.
-          Эти значения применяются ко всем заказам; в заказе их можно переопределить под конкретный запрос.
         </div>
         <div className="muted small" style={{ marginTop: 6 }}>
-          Данные хранятся локально (IndexedDB + localStorage). «Полный бэкап» — все проекты и настройки одним файлом;
-          «☁️ Синхронизация» — обмен через Supabase между компьютерами и приложением (пакет site.v1 в колонке site).
-          Правки сохраняются автоматически через 1.5 с и при сворачивании вкладки; история версий — 📸, лист закупки и маржа — 🛒 у проекта.
+          Данные проектов — локально (IndexedDB) + облако Supabase. Книга работ — в облаке (📒 Учёт работ): web владеет, Android читает.
+          Правки сохраняются автоматически (1.5 с и при сворачивании); история версий — 📸; закупка/маржа — 🛒.
           {busy ? <b> {busy}</b> : null}
         </div>
       </div>
@@ -162,8 +163,7 @@ export default function ProjectsList() {
         {showDefaults && (
           <div style={{ marginTop: 12, borderTop: '1px solid #e6dfd2', paddingTop: 12 }}>
             <div className="muted small" style={{ marginBottom: 8 }}>
-              Значения по умолчанию для новых проектов (и для полей, отсутствующих при импорте). Сохраняются в браузере.
-              Текущие проекты не меняются — у каждого свои настройки в «Параметры объекта».
+              Значения по умолчанию для новых проектов (и для полей, отсутствующих при импорте). Текущие проекты не меняются.
             </div>
             <div className="form-row">
               <label>Потолок, мм<input type="number" min={2000} value={def.ceilingMm} onChange={(e) => patchDef({ ceilingMm: Number(e.target.value) || 2700 })} /></label>
@@ -242,7 +242,7 @@ export default function ProjectsList() {
         </table>
         {shown.length === 0 && <p className="muted">{projects.length === 0 ? 'Пока пусто. Создайте проект или импортируйте файл.' : 'Ничего не найдено — измените поиск или фильтр.'}</p>}
       </div>
-      <div className="muted small" style={{ textAlign: 'center', paddingBottom: 24 }}>сборка {BUILD} · данные локально (IndexedDB) + облако Supabase по желанию</div>
+      <div className="muted small" style={{ textAlign: 'center', paddingBottom: 24 }}>сборка {BUILD} · проекты локально+облако · книга работ в облаке</div>
       {lastDeleted && (
         <div className="toast">
           <span>Проект «{lastDeleted.name}» удалён.</span>
