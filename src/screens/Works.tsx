@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { worksCloud, makeWorkId, type WorkRow } from '../sync/worksCloud';
+import WorksAnalytics from './WorksAnalytics';
 
 const money = (n: number) => Math.round(n).toLocaleString('ru-RU');
 const csv = (rows: (string | number)[][]) => rows.map((r) => r.map((v) => `"${String(v).replace(/"/g, '""')}"`).join(';')).join('\r\n');
@@ -31,6 +32,7 @@ export default function Works({ onBack }: { onBack: () => void }) {
   const [source, setSource] = useState<string>('');
   const [edit, setEdit] = useState<WorkRow | null>(null);
   const [busy, setBusy] = useState(false);
+  const [view, setView] = useState<'ledger' | 'analytics'>('ledger');
 
   const reload = useCallback(async () => {
     setLoading(true);
@@ -77,7 +79,7 @@ export default function Works({ onBack }: { onBack: () => void }) {
     if (ok) await reload(); else setErr(worksCloud.getOpError());
   };
   const seed = async () => {
-    if (!confirm('Импортировать Книгу1 (313 записи) в облако? Существующие строки с теми же датами/адресами не дублируются (id генерируется).')) return;
+    if (!confirm('Импортировать Книгу1 (313 записи) в облако? Строки получат стабильные id book-001…book-313, повторный импорт не создаст дублей.')) return;
     setBusy(true);
     try {
       const res = await fetch('/works_seed.json');
@@ -106,6 +108,8 @@ export default function Works({ onBack }: { onBack: () => void }) {
     setTimeout(() => URL.revokeObjectURL(a.href), 1500);
   };
 
+  if (view === 'analytics') return <WorksAnalytics rows={rows} onBack={() => setView('ledger')} />;
+
   return (
     <div className="page">
       <header className="hero">
@@ -115,6 +119,7 @@ export default function Works({ onBack }: { onBack: () => void }) {
           <p className="muted">Единая книга работ в Supabase: web — владелец, Android — читатель</p>
         </div>
         <div className="spacer" />
+        <button className="btn" onClick={() => setView('analytics')} disabled={!rows.length}>📊 Аналитика</button>
         <button className="btn" onClick={exportCsv}>CSV</button>
         <button className="btn" onClick={() => void seed()} disabled={busy}>📥 Импорт Книги1</button>
         <button className="btn primary" onClick={() => setEdit(emptyRow())} disabled={busy}>＋ Запись</button>
@@ -198,7 +203,7 @@ export default function Works({ onBack }: { onBack: () => void }) {
                 <label>Доход, ₽<input type="number" value={edit.income} onChange={(e) => setEdit({ ...edit, income: Number(e.target.value) || 0 })} /></label>
                 <label>Расход, ₽<input type="number" value={edit.expense} onChange={(e) => setEdit({ ...edit, expense: Number(e.target.value) || 0 })} /></label>
               </div>
-              <label>Клиент / контакт<input value={edit.client} onChange={(e) => setEdit({ ...edit, client: e.target.value })} placeholder="имя, телефон — задел под CRM" /></label>
+              <label>Клиент / контакт<input value={edit.client} onChange={(e) => setEdit({ ...edit, client: e.target.value })} placeholder="имя, телефон — попадает в CRM-лайт" /></label>
               <label>Примечание<input value={edit.note} onChange={(e) => setEdit({ ...edit, note: e.target.value })} /></label>
             </div>
             <div className="actions" style={{ marginTop: 12 }}>
