@@ -28,3 +28,12 @@ dist-electron
 *.njsproj
 *.sln
 *.sw?
+# Сборка exe
+release/
+release-new/
+win-unpacked/
+build/
+dist-electron/
+*.exe
+*.zip
+*.blockmap
