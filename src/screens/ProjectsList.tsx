@@ -11,6 +11,7 @@ import SyncSettings from './SyncSettings';
 import Snapshots from '../ui/Snapshots';
 import PurchaseList from './PurchaseList';
 import Works from './Works';
+import Documents from './Documents';
 
 const nb: React.CSSProperties = { whiteSpace: 'nowrap' };
 
@@ -34,6 +35,7 @@ export default function ProjectsList() {
   const [worksOpen, setWorksOpen] = useState(false);
   const [snapFor, setSnapFor] = useState<string | null>(null);
   const [purchaseFor, setPurchaseFor] = useState<string | null>(null);
+  const [docsFor, setDocsFor] = useState<string | null>(null);
   const [name, setName] = useState('');
   const [addr, setAddr] = useState('');
   const [type, setType] = useState('Квартира');
@@ -69,6 +71,7 @@ export default function ProjectsList() {
   if (syncOpen) return <SyncSettings onBack={() => setSyncOpen(false)} />;
   if (worksOpen) return <Works onBack={() => setWorksOpen(false)} />;
   if (purchaseFor) return <PurchaseList projectId={purchaseFor} onBack={() => setPurchaseFor(null)} />;
+  if (docsFor) return <Documents projectId={docsFor} onBack={() => setDocsFor(null)} />;
 
   const download = (p: ProjectFile) => {
     const a = document.createElement('a');
@@ -141,8 +144,8 @@ export default function ProjectsList() {
           избранных: {cfg.favorites.length} · наценка {cfg.markupPercent}% · работы ×{cfg.laborK.toFixed(2)} · НДС {cfg.vatPercent}% · получателей Telegram: {recipients.length}.
         </div>
         <div className="muted small" style={{ marginTop: 6 }}>
-          Данные проектов — локально (IndexedDB) + облако Supabase. Книга работ — в облаке (📒 Учёт работ): web владеет, Android читает.
-          Правки сохраняются автоматически (1.5 с и при сворачивании); история версий — 📸; закупка/маржа — 🛒.
+          Данные проектов — локально (IndexedDB) + облако Supabase. Книга работ — в облаке (📒): web владеет, Android читает.
+          Правки сохраняются автоматически; история версий — 📸; закупка/маржа — 🛒; документы/альбом PDF — 📄.
           {busy ? <b> {busy}</b> : null}
         </div>
       </div>
@@ -232,6 +235,7 @@ export default function ProjectsList() {
                   <td className="num">{new Date(p.updatedAt).toLocaleString('ru-RU')}</td>
                   <td className="actions">
                     <button className="btn primary" style={nb} onClick={() => void openProject(p.id)}>Открыть</button>
+                    <button className="btn" style={nb} onClick={() => setDocsFor(p.id)} title="Альбом PDF, смета, КП, акт">📄</button>
                     <button className="btn" style={nb} onClick={() => download(p)}>Экспорт</button>
                     <button className="btn" style={nb} title="Лист закупки и маржа" onClick={() => setPurchaseFor(p.id)}>🛒</button>
                     <button className="btn" style={nb} title="История версий" onClick={() => setSnapFor(p.id)}>📸</button>
