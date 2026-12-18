@@ -10,12 +10,13 @@ import { roomRects } from '../geometry/rooms';
 import { computeCableDraw } from '../geometry/cables';
 import { circuitColor, kindInfo } from '../model/constants';
 import { useAppStore } from '../state/store';
+import { fmtLen, fmtLenM, unitLabel, useDisplayUnit, type LenUnit } from '../state/units';
 import type { PlanData } from '../model/types';
 
 const money = (n: number) => Math.round(n).toLocaleString('ru-RU');
 
 /* composeEstimate даёт коды разделов ('mat'|'work'|'other'), а estimateDoc.sectionOf
-   ожидает русские метки ('Материалы'|'Работы'|'Прочее'). Без маппинга всё падало в «Прочее». */
+   ожидает русские метки. Без маппинга всё падало в «Прочее». */
 const secLabel = (s: string) => (s === 'mat' ? 'Материалы' : s === 'work' ? 'Работы' : 'Прочее');
 
 const openHtml = (html: string) => {
@@ -31,14 +32,15 @@ const downloadHtml = (html: string, name: string) => {
   setTimeout(() => URL.revokeObjectURL(a.href), 1500);
 };
 
-/* ---------- Развёртка грани в строковый SVG (та же математика, что FaceSvg) ---------- */
-function elevSvg(f: ReturnType<typeof buildFaces>[number], data: PlanData): string {
+/* ---------- Развёртка грани в строковый SVG (та же математика, что FaceSvg); длины в unit ---------- */
+function elevSvg(f: ReturnType<typeof buildFaces>[number], data: PlanData, unit: LenUnit): string {
   const span = f.span || 1, H = f.H || 1;
   const mL = 64, mR = 34, mT = 30, mB = 56;
   const s = Math.min((460 - mL - mR) / span, 200 / H);
   const W = span * s, Hh = H * s;
   const VW = W + mL + mR, VH = Hh + mT + mB;
   const X = (a: number) => mL + a * s, Y = (h: number) => mT + Hh - h * s;
+  const ul = unitLabel(unit);
   const el: string[] = [];
   el.push(`<rect x="${mL}" y="${mT}" width="${W}" height="${Hh}" fill="#fbf8f1" stroke="#2b2620" stroke-width="1.3"/>`);
   for (let i = 0; i < Math.floor(W / 9); i++) {
@@ -52,7 +54,7 @@ function elevSvg(f: ReturnType<typeof buildFaces>[number], data: PlanData): stri
     const hd = Math.min(hh.head, H), sl = Math.min(hh.sill, H);
     el.push(`<rect x="${X(a)}" y="${Y(hd)}" width="${(b - a) * s}" height="${(hd - sl) * s}" fill="#fff" stroke="#2b2620" stroke-width="1.1"/>`);
     el.push(`<line x1="${X(a)}" y1="${Y(hd)}" x2="${X(b)}" y2="${Y(sl)}" stroke="#2b2620" stroke-width="0.7" opacity="0.5"/>`);
-    el.push(`<text x="${X((a + b) / 2)}" y="${Y(hd) - 4}" font-size="8.5" fill="#2b2620" text-anchor="middle">${o.kind === 'door' ? 'дверь' : 'окно'} ${Math.round((b - a) / 10)} см</text>`);
+    el.push(`<text x="${X((a + b) / 2)}" y="${Y(hd) - 4}" font-size="8.5" fill="#2b2620" text-anchor="middle">${o.kind === 'door' ? 'дверь' : 'окно'} ${fmtLen(b - a, unit)} ${ul}</text>`);
   });
   const ci = (cid: string) => data.circuits.findIndex((c) => c.id === cid);
   f.pts.forEach((p) => {
@@ -64,24 +66,25 @@ function elevSvg(f: ReturnType<typeof buildFaces>[number], data: PlanData): stri
     if (p.kind === 'switch') el.push(`<line x1="${X(a)}" y1="${Y(h)}" x2="${X(a) + 7}" y2="${Y(h) - 6}" stroke="#2b2620" stroke-width="1.4"/>`);
     if (p.kind === 'light') el.push(`<path d="M${X(a) - 4} ${Y(h) - 4}L${X(a) + 4} ${Y(h) + 4}M${X(a) - 4} ${Y(h) + 4}L${X(a) + 4} ${Y(h) - 4}" stroke="#2b2620" stroke-width="1.2"/>`);
     if (p.kind === 'panel') el.push(`<rect x="${X(a) - 7}" y="${Y(h) - 5}" width="14" height="10" fill="none" stroke="#2b2620" stroke-width="1.2"/>`);
-    el.push(`<text x="${X(a) + 8}" y="${Y(h) - 4}" font-size="8" fill="#2b2620">${escHtml(p.name)}·h${Math.round(h / 10)}</text>`);
+    el.push(`<text x="${X(a) + 8}" y="${Y(h) - 4}" font-size="8" fill="#2b2620">${escHtml(p.name)}·h${fmtLen(h, unit)}</text>`);
   });
   const aTicks = [0, span, ...f.pts.map((p) => Math.round(faceAlong(f, p))), ...f.ops.map((o) => o.along), ...f.ops.map((o) => o.along + o.width)].filter((v) => v >= 0 && v <= span);
   const uniqA = Array.from(new Set(aTicks)).sort((x, y) => x - y);
   el.push(`<line x1="${X(0)}" y1="${mT + Hh + 24}" x2="${X(span)}" y2="${mT + Hh + 24}" stroke="#0c6e5f" stroke-width="1.1"/>`);
   uniqA.forEach((a) => {
     el.push(`<line x1="${X(a)}" y1="${mT + Hh + 20}" x2="${X(a)}" y2="${mT + Hh + 28}" stroke="#0c6e5f" stroke-width="1.3"/>`);
-    el.push(`<text x="${X(a)}" y="${mT + Hh + 38}" font-size="8.5" font-weight="700" fill="#0c6e5f" text-anchor="middle">${Math.round(a / 10)}</text>`);
+    el.push(`<text x="${X(a)}" y="${mT + Hh + 38}" font-size="8.5" font-weight="700" fill="#0c6e5f" text-anchor="middle">${fmtLen(a, unit)}</text>`);
   });
-  el.push(`<text x="${X(span) + 5}" y="${mT + Hh + 27}" font-size="8" fill="#0c6e5f">см</text>`);
+  el.push(`<text x="${X(span) + 5}" y="${mT + Hh + 27}" font-size="8" fill="#0c6e5f">${ul}</text>`);
   const hSet = new Set<number>([0, H]); f.pts.forEach((p) => hSet.add(Math.min(p.heightMm, H))); f.ops.forEach((o) => { const hh = openingHeights(o); hSet.add(Math.min(hh.sill, H)); hSet.add(Math.min(hh.head, H)); });
   const hTicks = [...hSet].sort((x, y) => x - y);
   el.push(`<line x1="${mL - 24}" y1="${Y(0)}" x2="${mL - 24}" y2="${Y(H)}" stroke="#0c6e5f" stroke-width="1.1"/>`);
   hTicks.forEach((h) => {
     el.push(`<line x1="${mL - 28}" y1="${Y(h)}" x2="${mL - 20}" y2="${Y(h)}" stroke="#0c6e5f" stroke-width="1.3"/>`);
-    el.push(`<text x="${mL - 31}" y="${Y(h) + 3}" font-size="8.5" font-weight="700" fill="#0c6e5f" text-anchor="end">${Math.round(h / 10)}</text>`);
+    el.push(`<text x="${mL - 31}" y="${Y(h) + 3}" font-size="8.5" font-weight="700" fill="#0c6e5f" text-anchor="end">${fmtLen(h, unit)}</text>`);
   });
-  el.push(`<text x="${mL}" y="${VH - 6}" font-size="8" fill="#7a6f5d">Развертка · см: горизонталь от внутреннего края стены, вертикаль от чистового пола · потолок ${Math.round(H / 10)} см</text>`);
+  el.push(`<text x="${mL - 24}" y="${Y(H) - 5}" font-size="8" fill="#0c6e5f" text-anchor="middle">${ul}</text>`);
+  el.push(`<text x="${mL}" y="${VH - 6}" font-size="8" fill="#7a6f5d">Развертка · ${ul}: горизонталь от внутреннего края стены, вертикаль от чистового пола · потолок ${fmtLen(H, unit)} ${ul}</text>`);
   return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${VW} ${VH}">${el.join('')}</svg>`;
 }
 
@@ -125,6 +128,7 @@ export default function Documents({ projectId, onBack }: { projectId: string; on
   const projects = useAppStore((s) => s.projects);
   const loadList = useAppStore((s) => s.loadList);
   const cfg = useEstimateConfig((s) => s.cfg);
+  const unit = useDisplayUnit();
   const [busy, setBusy] = useState('');
 
   useEffect(() => { if (!projects.length) void loadList(); }, [projects.length, loadList]);
@@ -153,8 +157,8 @@ export default function Documents({ projectId, onBack }: { projectId: string; on
 
   const { data, calcs, comp, faces, drops, chase, bundles, cableBySec } = model;
   const baseOpts = loadDocOptions();
+  const ul = unitLabel(unit);
 
-  /* Строки передаём с РУССКИМИ метками разделов — иначе sectionDoc всё кладёт в «Прочее». */
   const docInput = (o: EstimateDocOptions, lines = comp.lines, totals = comp.totals) => ({
     project: project.name,
     address: project.address,
@@ -189,25 +193,34 @@ export default function Documents({ projectId, onBack }: { projectId: string; on
     pages.push(
       `<h1>Альбом проекта · ${escHtml(project.name)}</h1>` +
       `<div class="sub">${escHtml(project.address || '')} · ${new Date().toLocaleString('ru-RU')} · линий ${data.circuits.length} · точек ${data.points.length} · коробок ${data.points.filter((x) => x.kind === 'junction').length}</div>` +
-      `<div class="kpis">` + kpi(money(t.total) + ' ₽', 'итого по смете') + kpi(String(data.rooms.length), 'помещений') + kpi(String(calcs.reduce((s, c) => s + c.meters, 0)), 'м кабеля') + kpi(String(data.settings.ceilingMm) + ' мм', 'потолок') + `</div>` +
+      `<div class="kpis">` +
+      kpi(money(t.total) + ' ₽', 'итого по смете') +
+      kpi(String(data.rooms.length), 'помещений') +
+      kpi(fmtLenM(calcs.reduce((s, c) => s + c.meters, 0), unit), 'кабель, ' + ul) +
+      kpi(fmtLen(data.settings.ceilingMm, unit), 'потолок, ' + ul) +
+      `</div>` +
       `<h2>Содержание</h2><ul><li>1. План помещений и трасс кабелей</li><li>2. Расчёты: кабель по сечениям, линии, опуски/штробы</li><li>3. Щит: спецификация и маркировка</li><li>4. Смета внутренняя (материалы/работы/прочее)</li><li>5. Развёртки стен (${faces.length} граней)</li></ul>`,
     );
     pages.push(
       `<h2>1. План помещений и трасс кабелей</h2><div class="planbox">${plan}</div>` +
-      `<table><thead><tr><th>Линия</th><th>Тип</th><th>Кабель</th><th>Автомат</th><th class="n">Точек</th><th class="n">Метров</th><th class="n">Коробок</th></tr></thead><tbody>` +
-      calcs.map((c) => `<tr><td>${escHtml(c.circuit.name)}</td><td>${escHtml(c.circuit.type)}</td><td>${escHtml(c.cable)}</td><td>${c.breaker ? c.breaker + ' А' : '—'}${c.rcd ? ' + УЗО' : ''}</td><td class="n">${c.points}</td><td class="n">${c.meters}</td><td class="n">${c.boxes}</td></tr>`).join('') +
+      `<table><thead><tr><th>Линия</th><th>Тип</th><th>Кабель</th><th>Автомат</th><th class="n">Точек</th><th class="n">${ul}</th><th class="n">Коробок</th></tr></thead><tbody>` +
+      calcs.map((c) => `<tr><td>${escHtml(c.circuit.name)}</td><td>${escHtml(c.circuit.type)}</td><td>${escHtml(c.cable)}</td><td>${c.breaker ? c.breaker + ' А' : '—'}${c.rcd ? ' + УЗО' : ''}</td><td class="n">${c.points}</td><td class="n">${fmtLenM(c.meters, unit)}</td><td class="n">${c.boxes}</td></tr>`).join('') +
       `</tbody></table>`,
     );
     pages.push(
       `<h2>2. Расчёты</h2>` +
-      `<table><thead><tr><th>Сечение / марка</th><th class="n">Суммарно, м</th></tr></thead><tbody>` +
-      cableBySec.map(([k, v]) => `<tr><td>${escHtml(k)}</td><td class="n">${v}</td></tr>`).join('') +
-      `<tr class="total"><td>ИТОГО кабеля</td><td class="n">${cableBySec.reduce((s, [, v]) => s + v, 0)}</td></tr></tbody></table>` +
+      `<table><thead><tr><th>Сечение / марка</th><th class="n">Суммарно, ${ul}</th></tr></thead><tbody>` +
+      cableBySec.map(([k, v]) => `<tr><td>${escHtml(k)}</td><td class="n">${fmtLenM(v, unit)}</td></tr>`).join('') +
+      `<tr class="total"><td>ИТОГО кабеля</td><td class="n">${fmtLenM(cableBySec.reduce((s, [, v]) => s + v, 0), unit)}</td></tr></tbody></table>` +
       `<h2>Опуски и штробы по точкам</h2>` +
-      `<table><thead><tr><th>Точка</th><th>Комната</th><th class="n">Потолок, мм</th><th class="n">Высота, мм</th><th class="n">Штроба, м</th><th class="n">Кабель, м</th><th>Линия</th></tr></thead><tbody>` +
-      drops.map((r) => `<tr><td>${escHtml(r.point.name)}</td><td>${escHtml(r.roomName)}</td><td class="n">${r.ceilingMm}</td><td class="n">${r.heightMm}</td><td class="n">${(r.chaseMm / 1000).toFixed(2)}</td><td class="n">${(r.cableMm / 1000).toFixed(2)}</td><td>${escHtml(r.circuitName || '—')}</td></tr>`).join('') +
-      `<tr class="total"><td colspan="4">ИТОГО</td><td class="n">${(chase.chaseMm / 1000).toFixed(2)}</td><td class="n">${(chase.cableMm / 1000).toFixed(2)}</td><td></td></tr></tbody></table>` +
-      (bundles.length ? `<h2>Пучки на общих участках</h2><table><thead><tr><th>Линия</th><th>Участок</th><th class="n">Кабелей</th><th class="n">Длина, м</th></tr></thead><tbody>` + bundles.map((b) => `<tr><td>${escHtml(data.circuits.find((c) => c.id === b.circuitId)?.name ?? '')}</td><td>${b.axis === 'h' ? 'гориз. y=' + (b.coord / 1000).toFixed(2) : 'верт. x=' + (b.coord / 1000).toFixed(2)}</td><td class="n">${b.count}</td><td class="n">${((b.b - b.a) / 1000).toFixed(2)}</td></tr>`).join('') + `</tbody></table>` : ''),
+      `<table><thead><tr><th>Точка</th><th>Комната</th><th class="n">Потолок, ${ul}</th><th class="n">Высота, ${ul}</th><th class="n">Штроба, ${ul}</th><th class="n">Кабель, ${ul}</th><th>Линия</th></tr></thead><tbody>` +
+      drops.map((r) => `<tr><td>${escHtml(r.point.name)}</td><td>${escHtml(r.roomName)}</td><td class="n">${fmtLen(r.ceilingMm, unit)}</td><td class="n">${fmtLen(r.heightMm, unit)}</td><td class="n">${fmtLen(r.chaseMm, unit)}</td><td class="n">${fmtLen(r.cableMm, unit)}</td><td>${escHtml(r.circuitName || '—')}</td></tr>`).join('') +
+      `<tr class="total"><td colspan="4">ИТОГО</td><td class="n">${fmtLen(chase.chaseMm, unit)}</td><td class="n">${fmtLen(chase.cableMm, unit)}</td><td></td></tr></tbody></table>` +
+      (bundles.length
+        ? `<h2>Пучки на общих участках</h2><table><thead><tr><th>Линия</th><th>Участок</th><th class="n">Кабелей</th><th class="n">Длина, ${ul}</th></tr></thead><tbody>` +
+          bundles.map((b) => `<tr><td>${escHtml(data.circuits.find((c) => c.id === b.circuitId)?.name ?? '')}</td><td>${b.axis === 'h' ? 'гориз. y=' + fmtLen(b.coord, unit) : 'верт. x=' + fmtLen(b.coord, unit)}</td><td class="n">${b.count}</td><td class="n">${fmtLen(b.b - b.a, unit)}</td></tr>`).join('') +
+          `</tbody></table>`
+        : ''),
     );
     const panelRows = data.panel ? data.panel.rails.flatMap((r) => r.devices).filter((d) => d.kind !== 'space') : [];
     pages.push(
@@ -231,7 +244,7 @@ export default function Documents({ projectId, onBack }: { projectId: string; on
     );
     pages.push(
       `<h2>5. Развёртки стен · схема нумерации</h2><div class="mapbox">${mapSvg(data, faces)}</div>` +
-      `<div class="elevgrid">` + faces.map((f) => `<figure>${elevSvg(f, data)}<figcaption>${escHtml(f.title)} · ${f.pts.length} точек · ${f.ops.length} проём.</figcaption></figure>`).join('') + `</div>`,
+      `<div class="elevgrid">` + faces.map((f) => `<figure>${elevSvg(f, data, unit)}<figcaption>${escHtml(f.title)} · ${f.pts.length} точек · ${f.ops.length} проём.</figcaption></figure>`).join('') + `</div>`,
     );
     return pages.map((p, i) => (i === pages.length - 1 ? p : `<div class="pg">${p}</div>`)).join('');
   };
@@ -256,7 +269,7 @@ export default function Documents({ projectId, onBack }: { projectId: string; on
         <div className="hero-mark">📄</div>
         <div>
           <h1>Документы · {project.name}</h1>
-          <p className="muted">Альбом одним PDF · смета · КП · акт — из актуальных данных проекта</p>
+          <p className="muted">Альбом одним PDF · смета · КП · акт — из актуальных данных проекта · единицы: {ul}</p>
         </div>
         <div className="spacer" />
         <button className="btn" onClick={onBack}>← Назад</button>
@@ -264,7 +277,7 @@ export default function Documents({ projectId, onBack }: { projectId: string; on
       {busy && <div className="toast"><span>Готовлю: {busy}…</span></div>}
 
       {card('📕 Альбом проекта (единый PDF)',
-        'План с трассами → расчёты (кабель/линии/опуски/пучки) → щит → внутренняя смета → развёртки всех граней. Печать/сохранение в PDF одним документом через диалог браузера («Сохранить как PDF»).',
+        'План с трассами → расчёты (кабель/линии/опуски/пучки) → щит → внутренняя смета → развёртки всех граней. Все длины в выбранных единицах (' + ul + '). Печать/сохранение в PDF одним документом через диалог браузера.',
         [{ label: '🖨 Печать / PDF', onClick: () => { printStandalone(albumBody(), 'Альбом — ' + project.name, ALBUM_CSS); } }])}
 
       {card('📄 Смета заказчику',
@@ -292,8 +305,8 @@ export default function Documents({ projectId, onBack }: { projectId: string; on
         ])}
 
       <div className="muted small" style={{ paddingBottom: 24 }}>
+        Единицы длин в альбоме и развёртках берутся из «⚙️ Defaults нового проекта» (мм/см/м).
         QR-код на листах пока не добавлен: ему нужна публичная ссылка-цель (хост веб-приложения или схема Android).
-        Скажи, какой адрес кодировать — добавлю на титул альбома и план.
       </div>
     </div>
   );

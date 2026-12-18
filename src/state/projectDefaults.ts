@@ -1,8 +1,10 @@
 import { create } from 'zustand';
 import type { RouteMode, WallType } from '../model/types';
 
-/* Глобальные значения для НОВЫХ проектов (и для полей, отсутствующих в импорте).
-   Хранятся в localStorage, как настройки сметы. Закрывает боль «поставил 2500 — снова 2700». */
+export type LenUnit = 'mm' | 'cm' | 'm';
+
+/* Глобальные значения для НОВЫХ проектов и для отображения длин.
+   Хранятся в localStorage, как настройки сметы. */
 export interface ProjectDefaults {
   ceilingMm: number;
   wallOffsetMm: number;
@@ -12,6 +14,7 @@ export interface ProjectDefaults {
   newWallThicknessMm: number;
   newWallType: WallType;
   minRoomAreaM2: number;
+  displayUnit: LenUnit;
 }
 
 export const DEFAULT_PROJECT_DEFAULTS: ProjectDefaults = {
@@ -23,6 +26,7 @@ export const DEFAULT_PROJECT_DEFAULTS: ProjectDefaults = {
   newWallThicknessMm: 100,
   newWallType: 'partition',
   minRoomAreaM2: 1.5,
+  displayUnit: 'mm',
 };
 
 const KEY = 'electrocalc.project.defaults.v1';
@@ -30,7 +34,9 @@ const KEY = 'electrocalc.project.defaults.v1';
 function load(): ProjectDefaults {
   try {
     const raw = JSON.parse(localStorage.getItem(KEY) || '{}') as Partial<ProjectDefaults>;
-    return { ...DEFAULT_PROJECT_DEFAULTS, ...raw };
+    const d = { ...DEFAULT_PROJECT_DEFAULTS, ...raw };
+    if (d.displayUnit !== 'mm' && d.displayUnit !== 'cm' && d.displayUnit !== 'm') d.displayUnit = 'mm';
+    return d;
   } catch {
     return { ...DEFAULT_PROJECT_DEFAULTS };
   }
@@ -49,5 +55,4 @@ export const useProjectDefaults = create<State>((set, get) => ({
   reset: () => { persist(DEFAULT_PROJECT_DEFAULTS); set({ def: { ...DEFAULT_PROJECT_DEFAULTS } }); },
 }));
 
-/* Для не-React кода (normalizePlanData). */
 export const getProjectDefaults = (): ProjectDefaults => useProjectDefaults.getState().def;

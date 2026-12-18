@@ -4,6 +4,7 @@ import type { Wall } from '../model/types';
 import { useAppStore } from '../state/store';
 import { db } from '../state/db';
 import { defaultSettings, templatesDb } from '../state/templatesDb';
+import { fmtLen, unitLabel, useDisplayUnit } from '../state/units';
 
 type Tool = 'none' | 'ref' | 'add';
 interface Pt { x: number; y: number }
@@ -132,6 +133,7 @@ export default function TraceWalls({ onBack }: { onBack: () => void }) {
   const createProject = useAppStore((s) => s.createProject);
   const openProject = useAppStore((s) => s.openProject);
   const loadList = useAppStore((s) => s.loadList);
+  const unit = useDisplayUnit();
 
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const fileRef = useRef<HTMLInputElement>(null);
@@ -275,7 +277,7 @@ export default function TraceWalls({ onBack }: { onBack: () => void }) {
         <div className="hero-mark">🖼</div>
         <div>
           <h1>Распознать стены с чертежа</h1>
-          <p className="muted">Компьютерный или ручной план → калибровка масштаба → отрезки стен → шаблон или проект</p>
+          <p className="muted">Компьютерный или ручной план → калибровка масштаба → отрезки стен → шаблон или проект · единицы: {unitLabel(unit)}</p>
         </div>
         <div className="spacer" />
         <button className="btn" onClick={onBack}>← Назад</button>
@@ -319,13 +321,13 @@ export default function TraceWalls({ onBack }: { onBack: () => void }) {
         <div className="card">
           <h2>Отрезки ({included.length} из {segs.length})</h2>
           <table className="table">
-            <thead><tr><th>№</th><th className="num">Длина, м</th><th className="num">Толщина, мм</th><th>Включён</th><th /></tr></thead>
+            <thead><tr><th>№</th><th className="num">Длина, {unitLabel(unit)}</th><th className="num">Толщина, {unitLabel(unit)}</th><th>Включён</th><th /></tr></thead>
             <tbody>
               {segs.map((s) => (
                 <tr key={s.id}>
                   <td>{s.id}</td>
-                  <td className="num">{mmPerPx ? (Math.hypot(s.x2 - s.x1, s.y2 - s.y1) * mmPerPx / 1000).toFixed(2) : '—'}</td>
-                  <td className="num">{mmPerPx ? Math.round(s.thick * mmPerPx) : '—'}</td>
+                  <td className="num">{mmPerPx ? fmtLen(Math.hypot(s.x2 - s.x1, s.y2 - s.y1) * mmPerPx, unit) : '—'}</td>
+                  <td className="num">{mmPerPx ? fmtLen(s.thick * mmPerPx, unit) : '—'}</td>
                   <td><input type="checkbox" checked={s.included} onChange={() => setSegs((l) => l.map((x) => (x.id === s.id ? { ...x, included: !x.included } : x)))} /></td>
                   <td><button className="btn mini danger" onClick={() => setSegs((l) => l.filter((x) => x.id !== s.id))}>✕</button></td>
                 </tr>

@@ -4,21 +4,21 @@ import { useAppStore } from '../state/store';
 import { BUILD } from '../model/constants';
 import { useEstimateConfig } from '../state/estimateStore';
 import { useProjectDefaults } from '../state/projectDefaults';
+import type { LenUnit } from '../state/units';
 import { useTelegram } from '../state/telegram';
 import { backupFileName, exportBackup, importBackup } from '../state/backup';
 import { templatesDb, type ProjectTemplate } from '../state/templatesDb';
 import { db } from '../state/db';
+import { setupPwa } from '../state/pwa';
 import EstimateSettings from './EstimateSettings';
 import SyncSettings from './SyncSettings';
 import Snapshots from '../ui/Snapshots';
 import PurchaseList from './PurchaseList';
 import Works from './Works';
 import Documents from './Documents';
-import TraceWalls from './TraceWalls';import { setupPwa } from '../state/pwa';
-
+import TraceWalls from './TraceWalls';
 
 const nb: React.CSSProperties = { whiteSpace: 'nowrap' };
-/* Действия в таблицах: одна линия, без переносов (класс .actions умеет wrap — не используем его в ячейках). */
 const rowActions: React.CSSProperties = { display: 'flex', flexWrap: 'nowrap', gap: 6, alignItems: 'center' };
 
 export default function ProjectsList() {
@@ -244,13 +244,21 @@ export default function ProjectsList() {
         {showDefaults && (
           <div style={{ marginTop: 12, borderTop: '1px solid #e6dfd2', paddingTop: 12 }}>
             <div className="muted small" style={{ marginBottom: 8 }}>
-              Значения по умолчанию для новых проектов (и для полей, отсутствующих при импорте). Текущие проекты не меняются.
+              Значения по умолчанию для новых проектов и единиц отображения длин в документах/распознавании.
+              Текущие проекты и чертёжный холст (мм/см) не меняются.
             </div>
             <div className="form-row">
               <label>Потолок, мм<input type="number" min={2000} value={def.ceilingMm} onChange={(e) => patchDef({ ceilingMm: Number(e.target.value) || 2700 })} /></label>
               <label>Отступ от стены, мм<input type="number" min={50} max={600} value={def.wallOffsetMm} onChange={(e) => patchDef({ wallOffsetMm: Number(e.target.value) || 200 })} /></label>
               <label>Напряжение, В<input type="number" min={100} value={def.voltage} onChange={(e) => patchDef({ voltage: Number(e.target.value) || 230 })} /></label>
               <label>Запас, %<input type="number" min={0} value={def.reservePercent} onChange={(e) => patchDef({ reservePercent: Number(e.target.value) || 0 })} /></label>
+              <label>Единицы длин
+                <select value={def.displayUnit} onChange={(e) => patchDef({ displayUnit: e.target.value as LenUnit })}>
+                  <option value="mm">мм</option>
+                  <option value="cm">см</option>
+                  <option value="m">м</option>
+                </select>
+              </label>
             </div>
             <div className="form-row" style={{ marginTop: 8 }}>
               <label>Режим трасс
