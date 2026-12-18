@@ -14,7 +14,8 @@ import Snapshots from '../ui/Snapshots';
 import PurchaseList from './PurchaseList';
 import Works from './Works';
 import Documents from './Documents';
-import TraceWalls from './TraceWalls';
+import TraceWalls from './TraceWalls';import { setupPwa } from '../state/pwa';
+
 
 const nb: React.CSSProperties = { whiteSpace: 'nowrap' };
 /* Действия в таблицах: одна линия, без переносов (класс .actions умеет wrap — не используем его в ячейках). */
@@ -58,6 +59,7 @@ export default function ProjectsList() {
   const tplFileRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
+    setupPwa();
     const onHide = () => { if (document.visibilityState === 'hidden' && useAppStore.getState().dirty) void saveCurrent(); };
     document.addEventListener('visibilitychange', onHide);
     window.addEventListener('beforeunload', onHide);

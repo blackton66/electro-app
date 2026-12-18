@@ -1,0 +1,15 @@
+{
+  "name": "ElectroCalc — планирование электрики и смет",
+  "short_name": "ElectroCalc",
+  "description": "План помещений, автотрассы кабелей, щит, смета, альбом PDF, учёт работ",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#f4efe4",
+  "theme_color": "#c2622c",
+  "icons": [
+    { "src": "/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" },
+    { "src": "/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "maskable" }
+  ]
+}
