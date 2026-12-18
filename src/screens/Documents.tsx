@@ -14,6 +14,10 @@ import type { PlanData } from '../model/types';
 
 const money = (n: number) => Math.round(n).toLocaleString('ru-RU');
 
+/* composeEstimate даёт коды разделов ('mat'|'work'|'other'), а estimateDoc.sectionOf
+   ожидает русские метки ('Материалы'|'Работы'|'Прочее'). Без маппинга всё падало в «Прочее». */
+const secLabel = (s: string) => (s === 'mat' ? 'Материалы' : s === 'work' ? 'Работы' : 'Прочее');
+
 const openHtml = (html: string) => {
   const w = window.open('', '_blank');
   if (!w) { alert('Браузер заблокировал окно. Разрешите popup для предпросмотра.'); return; }
@@ -150,8 +154,13 @@ export default function Documents({ projectId, onBack }: { projectId: string; on
   const { data, calcs, comp, faces, drops, chase, bundles, cableBySec } = model;
   const baseOpts = loadDocOptions();
 
+  /* Строки передаём с РУССКИМИ метками разделов — иначе sectionDoc всё кладёт в «Прочее». */
   const docInput = (o: EstimateDocOptions, lines = comp.lines, totals = comp.totals) => ({
-    project: project.name, address: project.address, lines, totals, options: o,
+    project: project.name,
+    address: project.address,
+    lines: lines.map((l) => ({ ...l, section: secLabel(l.section) })),
+    totals,
+    options: o,
   });
 
   const estimateHtml = () => buildEstimateHtml(docInput(baseOpts));

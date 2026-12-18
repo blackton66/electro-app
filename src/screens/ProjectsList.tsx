@@ -145,7 +145,7 @@ export default function ProjectsList() {
         </div>
         <div className="muted small" style={{ marginTop: 6 }}>
           Данные проектов — локально (IndexedDB) + облако Supabase. Книга работ — в облаке (📒): web владеет, Android читает.
-          Правки сохраняются автоматически; история версий — 📸; закупка/маржа — 🛒; документы/альбом PDF — 📄.
+          Правки сохраняются автоматически; история версий — 📸; закупка/маржа — 🛒; документы/альбом PDF — «Док.».
           {busy ? <b> {busy}</b> : null}
         </div>
       </div>
@@ -218,34 +218,36 @@ export default function ProjectsList() {
             <button className="btn" style={nb} onClick={() => fileRef.current?.click()}>Импорт JSON</button>
           </div>
         </div>
-        <table className="table">
-          <thead><tr><th>Название</th><th>Тип</th><th>Стены / точки / линии</th><th>Трассы</th><th>Смета</th><th>Изменён</th><th /></tr></thead>
-          <tbody>
-            {shown.map((p) => {
-              const local = p.data.estimate;
-              const overrides = (Object.keys(local?.prices ?? {}).length + Object.keys(local?.workPrices ?? {}).length +
-                Object.keys(local?.buy ?? {}).length + Object.keys(local?.workBuy ?? {}).length + (local?.custom?.length ?? 0) + (local?.hidden?.length ?? 0));
-              return (
-                <tr key={p.id}>
-                  <td><b>{p.name}</b>{p.address ? <div className="muted small">{p.address}</div> : null}</td>
-                  <td>{p.objectType}</td>
-                  <td className="num">{p.data.walls.length} / {p.data.points.length} / {p.data.circuits.length}</td>
-                  <td>{p.data.routing ? <span className="tag ok">{p.data.routing.segments.length} участков</span> : <span className="tag">не рассчитаны</span>}</td>
-                  <td>{overrides ? <span className="tag">{overrides} правок</span> : <span className="muted small">общая</span>}</td>
-                  <td className="num">{new Date(p.updatedAt).toLocaleString('ru-RU')}</td>
-                  <td className="actions">
-                    <button className="btn primary" style={nb} onClick={() => void openProject(p.id)}>Открыть</button>
-                    <button className="btn" style={nb} onClick={() => setDocsFor(p.id)} title="Альбом PDF, смета, КП, акт">📄</button>
-                    <button className="btn" style={nb} onClick={() => download(p)}>Экспорт</button>
-                    <button className="btn" style={nb} title="Лист закупки и маржа" onClick={() => setPurchaseFor(p.id)}>🛒</button>
-                    <button className="btn" style={nb} title="История версий" onClick={() => setSnapFor(p.id)}>📸</button>
-                    <button className="btn danger" style={nb} onClick={() => { if (confirm(`Удалить "${p.name}"? Действие можно отменить.`)) void deleteProject(p.id); }}>Удалить</button>
-                  </td>
-                </tr>
-              );
-            })}
-          </tbody>
-        </table>
+        <div style={{ overflowX: 'auto' }}>
+          <table className="table">
+            <thead><tr><th>Название</th><th>Тип</th><th>Стены / точки / линии</th><th>Трассы</th><th>Смета</th><th>Изменён</th><th /></tr></thead>
+            <tbody>
+              {shown.map((p) => {
+                const local = p.data.estimate;
+                const overrides = (Object.keys(local?.prices ?? {}).length + Object.keys(local?.workPrices ?? {}).length +
+                  Object.keys(local?.buy ?? {}).length + Object.keys(local?.workBuy ?? {}).length + (local?.custom?.length ?? 0) + (local?.hidden?.length ?? 0));
+                return (
+                  <tr key={p.id}>
+                    <td><b>{p.name}</b>{p.address ? <div className="muted small">{p.address}</div> : null}</td>
+                    <td>{p.objectType}</td>
+                    <td className="num">{p.data.walls.length} / {p.data.points.length} / {p.data.circuits.length}</td>
+                    <td>{p.data.routing ? <span className="tag ok">{p.data.routing.segments.length} участков</span> : <span className="tag">не рассчитаны</span>}</td>
+                    <td>{overrides ? <span className="tag">{overrides} правок</span> : <span className="muted small">общая</span>}</td>
+                    <td className="num">{new Date(p.updatedAt).toLocaleString('ru-RU')}</td>
+                    <td className="actions" style={{ whiteSpace: 'nowrap' }}>
+                      <button className="btn primary" style={nb} onClick={() => void openProject(p.id)}>Открыть</button>
+                      <button className="btn" style={nb} title="Документы: альбом PDF, смета, КП, акт" onClick={() => setDocsFor(p.id)}>Док.</button>
+                      <button className="btn" style={nb} title="Экспорт JSON проекта" onClick={() => download(p)}>Экспорт</button>
+                      <button className="btn" style={nb} title="Лист закупки и маржа" onClick={() => setPurchaseFor(p.id)}>🛒</button>
+                      <button className="btn" style={nb} title="История версий (снимки)" onClick={() => setSnapFor(p.id)}>📸</button>
+                      <button className="btn danger" style={nb} title="Удалить проект (можно вернуть)" onClick={() => { if (confirm(`Удалить "${p.name}"? Действие можно отменить.`)) void deleteProject(p.id); }}>🗑</button>
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
         {shown.length === 0 && <p className="muted">{projects.length === 0 ? 'Пока пусто. Создайте проект или импортируйте файл.' : 'Ничего не найдено — измените поиск или фильтр.'}</p>}
       </div>
       <div className="muted small" style={{ textAlign: 'center', paddingBottom: 24 }}>сборка {BUILD} · проекты локально+облако · книга работ в облаке</div>
