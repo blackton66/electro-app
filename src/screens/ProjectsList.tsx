@@ -17,6 +17,8 @@ import Documents from './Documents';
 import TraceWalls from './TraceWalls';
 
 const nb: React.CSSProperties = { whiteSpace: 'nowrap' };
+/* Действия в таблицах: одна линия, без переносов (класс .actions умеет wrap — не используем его в ячейках). */
+const rowActions: React.CSSProperties = { display: 'flex', flexWrap: 'nowrap', gap: 6, alignItems: 'center' };
 
 export default function ProjectsList() {
   const projects = useAppStore((s) => s.projects);
@@ -208,7 +210,7 @@ export default function ProjectsList() {
         </div>
         <div className="muted small" style={{ marginTop: 6 }}>
           Данные проектов — локально (IndexedDB) + облако Supabase. Книга работ — в облаке (📒): web владеет, Android читает.
-          Правки сохраняются автоматически; история версий — 📸; закупка/маржа — 🛒; документы/альбом PDF — «Док.»; шаблоны и распознавание стен — 🖼/⚙️.
+          Правки сохраняются автоматически; история версий — 📸; закупка/маржа — 🛒; документы/альбом PDF — «Док.»; шаблоны и распознавание стен — 🖼/📋.
           {busy ? <b> {busy}</b> : null}
         </div>
       </div>
@@ -217,7 +219,7 @@ export default function ProjectsList() {
         <div className="row-between">
           <h2>Новый проект</h2>
           <div className="actions">
-            <button className="btn" style={nb} onClick={openTpl}>⚙️ Шаблоны ({tplList.length})</button>
+            <button className="btn" style={nb} onClick={openTpl}>📐 Шаблоны ({tplList.length})</button>
             <button className="btn" style={nb} onClick={() => setShowDefaults((v) => !v)}>{showDefaults ? 'Скрыть defaults' : '⚙️ Defaults нового проекта'}</button>
           </div>
         </div>
@@ -306,14 +308,16 @@ export default function ProjectsList() {
                     <td>{p.data.routing ? <span className="tag ok">{p.data.routing.segments.length} участков</span> : <span className="tag">не рассчитаны</span>}</td>
                     <td>{overrides ? <span className="tag">{overrides} правок</span> : <span className="muted small">общая</span>}</td>
                     <td className="num">{new Date(p.updatedAt).toLocaleString('ru-RU')}</td>
-                    <td className="actions" style={{ whiteSpace: 'nowrap' }}>
-                      <button className="btn primary" style={nb} onClick={() => void openProject(p.id)}>Открыть</button>
-                      <button className="btn" style={nb} title="Документы: альбом PDF, смета, КП, акт" onClick={() => setDocsFor(p.id)}>Док.</button>
-                      <button className="btn" style={nb} title="Экспорт JSON проекта" onClick={() => download(p)}>Экспорт</button>
-                      <button className="btn" style={nb} title="Сохранить стены/зоны/параметры как шаблон" onClick={() => void saveAsTemplate(p)}>📋</button>
-                      <button className="btn" style={nb} title="Лист закупки и маржа" onClick={() => setPurchaseFor(p.id)}>🛒</button>
-                      <button className="btn" style={nb} title="История версий (снимки)" onClick={() => setSnapFor(p.id)}>📸</button>
-                      <button className="btn danger" style={nb} title="Удалить проект (можно вернуть)" onClick={() => { if (confirm(`Удалить "${p.name}"? Действие можно отменить.`)) void deleteProject(p.id); }}>🗑</button>
+                    <td>
+                      <div style={rowActions}>
+                        <button className="btn primary" style={nb} onClick={() => void openProject(p.id)}>Открыть</button>
+                        <button className="btn" style={nb} title="Документы: альбом PDF, смета, КП, акт" onClick={() => setDocsFor(p.id)}>Док.</button>
+                        <button className="btn" style={nb} title="Экспорт JSON проекта" onClick={() => download(p)}>Экспорт</button>
+                        <button className="btn" style={nb} title="Сохранить стены/зоны/параметры как шаблон" onClick={() => void saveAsTemplate(p)}>📋</button>
+                        <button className="btn" style={nb} title="Лист закупки и маржа" onClick={() => setPurchaseFor(p.id)}>🛒</button>
+                        <button className="btn" style={nb} title="История версий (снимки)" onClick={() => setSnapFor(p.id)}>📸</button>
+                        <button className="btn danger" style={nb} title="Удалить проект (можно вернуть)" onClick={() => { if (confirm(`Удалить "${p.name}"? Действие можно отменить.`)) void deleteProject(p.id); }}>🗑</button>
+                      </div>
                     </td>
                   </tr>
                 );
@@ -334,36 +338,40 @@ export default function ProjectsList() {
 
       {tplOpen && (
         <div style={{ position: 'fixed', inset: 0, background: 'rgba(20,26,33,.45)', zIndex: 80, display: 'grid', placeItems: 'center', padding: 20 }} onClick={() => setTplOpen(false)}>
-          <div className="card" style={{ maxWidth: 640, width: '100%', maxHeight: '86vh', overflow: 'auto' }} onClick={(e) => e.stopPropagation()}>
+          <div className="card" style={{ maxWidth: 780, width: '100%', maxHeight: '86vh', overflow: 'auto' }} onClick={(e) => e.stopPropagation()}>
             <div className="row-between">
               <h2>Шаблоны проектов</h2>
-              <button className="btn" onClick={() => setTplOpen(false)}>Закрыть ✕</button>
+              <button className="btn" style={nb} onClick={() => setTplOpen(false)}>Закрыть ✕</button>
             </div>
             <div className="muted small" style={{ marginBottom: 10 }}>
               Шаблон = стены + проёмы + зоны + параметры объекта. Точки, линии, трассы и смета в шаблон не входят.
               Создаются кнопкой 📋 у проекта или из распознавания чертежа (🖼).
             </div>
             <div className="actions" style={{ marginBottom: 10 }}>
-              <label className="btn" style={{ cursor: 'pointer' }}>Импорт шаблона<input ref={tplFileRef} type="file" accept=".json" style={{ display: 'none' }} onChange={(e) => void importTpl(e.target.files?.[0] ?? null)} /></label>
+              <label className="btn" style={{ ...nb, cursor: 'pointer' }}>Импорт шаблона<input ref={tplFileRef} type="file" accept=".json" style={{ display: 'none' }} onChange={(e) => void importTpl(e.target.files?.[0] ?? null)} /></label>
             </div>
-            <table className="table">
-              <thead><tr><th>Название</th><th className="num">Стен</th><th className="num">Зон</th><th>Создан</th><th /></tr></thead>
-              <tbody>
-                {tplList.map((t) => (
-                  <tr key={t.id}>
-                    <td><b>{t.name}</b></td>
-                    <td className="num">{t.walls.length}</td>
-                    <td className="num">{t.rooms.length}</td>
-                    <td className="num">{new Date(t.createdAt).toLocaleDateString('ru-RU')}</td>
-                    <td className="actions">
-                      <button className="btn mini" onClick={() => { setTplId(String(t.id)); setTplOpen(false); }}>Выбрать для нового</button>
-                      <button className="btn mini" onClick={() => exportTpl(t)}>⬇</button>
-                      <button className="btn mini danger" onClick={async () => { if (confirm('Удалить шаблон «' + t.name + '»?')) { await templatesDb.templates.delete(t.id!); void refreshTpl(); } }}>✕</button>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+            <div style={{ overflowX: 'auto' }}>
+              <table className="table">
+                <thead><tr><th>Название</th><th className="num">Стен</th><th className="num">Зон</th><th>Создан</th><th /></tr></thead>
+                <tbody>
+                  {tplList.map((t) => (
+                    <tr key={t.id}>
+                      <td><b>{t.name}</b></td>
+                      <td className="num">{t.walls.length}</td>
+                      <td className="num">{t.rooms.length}</td>
+                      <td className="num">{new Date(t.createdAt).toLocaleDateString('ru-RU')}</td>
+                      <td>
+                        <div style={rowActions}>
+                          <button className="btn mini" style={nb} onClick={() => { setTplId(String(t.id)); setTplOpen(false); }}>В новый проект</button>
+                          <button className="btn mini" style={nb} title="Экспорт шаблона JSON" onClick={() => exportTpl(t)}>⬇</button>
+                          <button className="btn mini danger" style={nb} title="Удалить шаблон" onClick={async () => { if (confirm('Удалить шаблон «' + t.name + '»?')) { await templatesDb.templates.delete(t.id!); void refreshTpl(); } }}>✕</button>
+                        </div>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
             {tplList.length === 0 && <p className="muted">Шаблонов пока нет. Сохрани проект как шаблон (📋) или распознай чертёж (🖼).</p>}
           </div>
         </div>
