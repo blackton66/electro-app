@@ -71,6 +71,8 @@ export default function ProjectsList() {
 
   const refreshTpl = async () => setTplList(await templatesDb.templates.orderBy('createdAt').reverse().toArray());
   const openTpl = () => { void refreshTpl(); setTplOpen(true); };
+   // Шаблоны доступны в селекте «Новый проект» сразу, без открытия модалки.
+  useEffect(() => { void refreshTpl(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   const types = useMemo(() => ['Все', ...Array.from(new Set(projects.map((p) => p.objectType || 'Другое')))], [projects]);
   const shown = useMemo(() => {

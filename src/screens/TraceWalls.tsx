@@ -11,13 +11,13 @@ interface Pt { x: number; y: number }
 interface Seg {
   id: number;
   x1: number; y1: number; x2: number; y2: number;
-  thick: number;      // px
+  thick: number;      // px оригинала
   included: boolean;
 }
 interface TraceOptions { minLen: number; ortho: boolean }
 
 /* Распознавание стен без ML: градации → порог Оцу → связные компоненты → PCA-ось → отрезок.
-   Т-/Г-стыки не линейны и отбрасываются — такие стены дорисовываются вручную. */
+   Все координаты — в пикселях ОРИГИНАЛА изображения. Т-/Г-стыки не линейны и отбрасываются. */
 function analyzeImage(src: CanvasImageSource, w: number, h: number, opts: TraceOptions): Seg[] {
   const canvas = document.createElement('canvas');
   const k = Math.min(1, 1400 / Math.max(w, h));
@@ -98,7 +98,7 @@ function analyzeImage(src: CanvasImageSource, w: number, h: number, opts: TraceO
     }
     const len = tmax - tmin;
     const thick = pixels.length / Math.max(1, len);
-    if (len < opts.minLen || thick < 1.5 || thick > 60) continue;
+    if (len < opts.minLen * k || thick < 1.5 || thick > 60) continue;
 
     const ax = mx + vx * tmin, ay = my + vy * tmin;
     let bx = mx + vx * tmax, by = my + vy * tmax;
@@ -155,28 +155,36 @@ export default function TraceWalls({ onBack }: { onBack: () => void }) {
     return (m * 1000) / px;
   }, [ref, refMeters]);
 
+  /* Вся геометрия (segs/ref/pending) — в px оригинала; холст рисует через setTransform(scale). */
   const draw = () => {
     const c = canvasRef.current;
     if (!c) return;
     const ctx = c.getContext('2d');
     if (!ctx) return;
+    const scale = img ? c.width / img.naturalWidth : 1;
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.clearRect(0, 0, c.width, c.height);
-    if (img) ctx.drawImage(img, 0, 0, c.width, c.height);
+    if (img) {
+      ctx.setTransform(scale, 0, 0, scale, 0, 0);
+      ctx.drawImage(img, 0, 0);
+    }
+    const lw = 2 / scale;
     if (ref) {
-      ctx.strokeStyle = '#1f6fb2'; ctx.lineWidth = 2; ctx.setLineDash([6, 4]);
+      ctx.strokeStyle = '#1f6fb2'; ctx.lineWidth = lw; ctx.setLineDash([6 / scale, 4 / scale]);
       ctx.beginPath(); ctx.moveTo(ref.a.x, ref.a.y); ctx.lineTo(ref.b.x, ref.b.y); ctx.stroke();
       ctx.setLineDash([]);
     }
     segs.forEach((s) => {
       ctx.strokeStyle = s.included ? '#27ae60' : 'rgba(120,120,120,.5)';
-      ctx.lineWidth = Math.max(2, s.thick * 0.6);
+      ctx.lineWidth = Math.max(2, s.thick * 0.6) / scale;
       ctx.beginPath(); ctx.moveTo(s.x1, s.y1); ctx.lineTo(s.x2, s.y2); ctx.stroke();
     });
     if (pending) {
-      ctx.strokeStyle = '#e67e22'; ctx.lineWidth = 2; ctx.setLineDash([4, 4]);
-      ctx.beginPath(); ctx.arc(pending.x, pending.y, 4, 0, Math.PI * 2); ctx.stroke();
+      ctx.strokeStyle = '#e67e22'; ctx.lineWidth = lw; ctx.setLineDash([4 / scale, 4 / scale]);
+      ctx.beginPath(); ctx.arc(pending.x, pending.y, 4 / scale, 0, Math.PI * 2); ctx.stroke();
       ctx.setLineDash([]);
     }
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
   };
 
   useEffect(() => { draw(); }); // eslint-disable-line react-hooks/exhaustive-deps
@@ -205,10 +213,12 @@ export default function TraceWalls({ onBack }: { onBack: () => void }) {
     }, 30);
   };
 
+  /* клик → координаты в px оригинала */
   const canvasPoint = (e: React.MouseEvent): Pt => {
     const c = canvasRef.current!;
     const r = c.getBoundingClientRect();
-    return { x: (e.clientX - r.left) * (c.width / r.width), y: (e.clientY - r.top) * (c.height / r.height) };
+    const sx = img ? img.naturalWidth / r.width : 1;
+    return { x: (e.clientX - r.left) * sx, y: (e.clientY - r.top) * sx };
   };
 
   const onCanvasClick = (e: React.MouseEvent) => {
@@ -226,7 +236,8 @@ export default function TraceWalls({ onBack }: { onBack: () => void }) {
       }
       return;
     }
-    let best: Seg | null = null; let bestD = 10;
+    const pickR = img ? 10 * (img.naturalWidth / canvasRef.current!.getBoundingClientRect().width) : 10;
+    let best: Seg | null = null; let bestD = pickR;
     for (const s of segs) {
       const d = distToSeg(p, s);
       if (d < bestD) { bestD = d; best = s; }
