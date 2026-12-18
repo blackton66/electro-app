@@ -3,7 +3,7 @@
   "private": true,
   "version": "1.0.0",
   "type": "module",
-  "main": "electron/main.cjs",
+  "main": "main.cjs",
   "scripts": {
     "dev": "vite",
     "build": "tsc -b && vite build",
@@ -11,17 +11,10 @@
     "preview": "vite preview",
     "electron:dev": "concurrently -k \"vite\" \"wait-on tcp:5173 && cross-env VITE_DEV_SERVER_URL=http://localhost:5173 electron .\"",
     "electron:build": "npm run build && electron-builder",
-    "electron:pack": "npm run build && electron-builder --dir"
-  },
-  "build": {
-    "appId": "ru.electrocalc.app",
-    "productName": "ElectroCalc",
-    "directories": { "output": "dist-electron" },
-    "files": ["dist/**/*", "electron/**/*"],
-    "win": { "target": ["nsis"] },
-    "nsis": { "oneClick": false, "allowToChangeInstallationDirectory": true, "createDesktopShortcut": true, "shortcutName": "ElectroCalc" },
-    "mac": { "target": ["dmg"] },
-    "linux": { "target": ["AppImage", "deb"] }
+    "electron:pack": "npm run build && electron-builder --dir",
+    "icon": "node scripts/make-icon.mjs",
+    "exe:dev": "electron .",
+    "exe": "npm run icon && npm run build && electron-builder --win"
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.39.0",
@@ -51,5 +44,7 @@
     "typescript": "~7.0.2",
     "vite": "^8.4.0",
     "wait-on": "^8.0.1"
-  }
+  },
+  "description": "ElectroCalc — планирование электрики, сметы и учёт работ",
+  "author": "blackton66"
 }

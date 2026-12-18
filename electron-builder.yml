@@ -1,0 +1,24 @@
+appId: ru.electrocalc.desktop
+productName: ElectroCalc
+directories:
+  output: release
+  buildResources: build
+files:
+  - dist/**
+  - main.cjs
+  - preload.cjs
+  - package.json
+  - "!node_modules/**"
+  - "!electron/**"
+  - "!src/**"
+  - "!scripts/**"
+win:
+  icon: build/icon.png
+  target:
+    - { target: nsis, arch: [x64] }
+    - { target: portable, arch: [x64] }
+nsis:
+  oneClick: false
+  perMachine: false
+  allowToChangeInstallationDirectory: true
+  deleteAppDataOnUninstall: false
