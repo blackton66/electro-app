@@ -6,12 +6,15 @@ import { useEstimateConfig } from '../state/estimateStore';
 import { useProjectDefaults } from '../state/projectDefaults';
 import { useTelegram } from '../state/telegram';
 import { backupFileName, exportBackup, importBackup } from '../state/backup';
+import { templatesDb, type ProjectTemplate } from '../state/templatesDb';
+import { db } from '../state/db';
 import EstimateSettings from './EstimateSettings';
 import SyncSettings from './SyncSettings';
 import Snapshots from '../ui/Snapshots';
 import PurchaseList from './PurchaseList';
 import Works from './Works';
 import Documents from './Documents';
+import TraceWalls from './TraceWalls';
 
 const nb: React.CSSProperties = { whiteSpace: 'nowrap' };
 
@@ -33,9 +36,13 @@ export default function ProjectsList() {
   const [settings, setSettings] = useState(false);
   const [syncOpen, setSyncOpen] = useState(false);
   const [worksOpen, setWorksOpen] = useState(false);
+  const [traceOpen, setTraceOpen] = useState(false);
   const [snapFor, setSnapFor] = useState<string | null>(null);
   const [purchaseFor, setPurchaseFor] = useState<string | null>(null);
   const [docsFor, setDocsFor] = useState<string | null>(null);
+  const [tplId, setTplId] = useState<string>('');
+  const [tplOpen, setTplOpen] = useState(false);
+  const [tplList, setTplList] = useState<ProjectTemplate[]>([]);
   const [name, setName] = useState('');
   const [addr, setAddr] = useState('');
   const [type, setType] = useState('Квартира');
@@ -46,6 +53,7 @@ export default function ProjectsList() {
   const [showDefaults, setShowDefaults] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
   const backupRef = useRef<HTMLInputElement>(null);
+  const tplFileRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     const onHide = () => { if (document.visibilityState === 'hidden' && useAppStore.getState().dirty) void saveCurrent(); };
@@ -56,6 +64,9 @@ export default function ProjectsList() {
       window.removeEventListener('beforeunload', onHide);
     };
   }, [saveCurrent]);
+
+  const refreshTpl = async () => setTplList(await templatesDb.templates.orderBy('createdAt').reverse().toArray());
+  const openTpl = () => { void refreshTpl(); setTplOpen(true); };
 
   const types = useMemo(() => ['Все', ...Array.from(new Set(projects.map((p) => p.objectType || 'Другое')))], [projects]);
   const shown = useMemo(() => {
@@ -70,6 +81,7 @@ export default function ProjectsList() {
   if (settings) return <EstimateSettings onBack={() => setSettings(false)} />;
   if (syncOpen) return <SyncSettings onBack={() => setSyncOpen(false)} />;
   if (worksOpen) return <Works onBack={() => setWorksOpen(false)} />;
+  if (traceOpen) return <TraceWalls onBack={() => setTraceOpen(false)} />;
   if (purchaseFor) return <PurchaseList projectId={purchaseFor} onBack={() => setPurchaseFor(null)} />;
   if (docsFor) return <Documents projectId={docsFor} onBack={() => setDocsFor(null)} />;
 
@@ -82,8 +94,58 @@ export default function ProjectsList() {
   };
   const create = async () => {
     if (!name.trim()) { alert('Укажите название'); return; }
-    await openProject(await createProject(name.trim(), addr.trim(), type));
+    const id = await createProject(name.trim(), addr.trim(), type);
+    const tpl = tplList.find((t) => String(t.id) === tplId);
+    if (tpl) {
+      const p = await db.projects.get(id);
+      if (p) {
+        await db.projects.put({
+          ...p,
+          data: {
+            ...p.data,
+            walls: tpl.walls.map((w) => ({ ...w })),
+            openings: tpl.openings.map((o) => ({ ...o })),
+            rooms: tpl.rooms.map((r) => ({ ...r })),
+            settings: { ...tpl.settings },
+          },
+        });
+        await loadList();
+      }
+    }
+    await openProject(id);
     setName(''); setAddr('');
+  };
+  const saveAsTemplate = async (p: ProjectFile) => {
+    const nm = prompt('Название шаблона из проекта «' + p.name + '»:', p.name + ' (шаблон)');
+    if (!nm) return;
+    await templatesDb.templates.add({
+      name: nm.trim(), createdAt: Date.now(),
+      walls: p.data.walls.map((w) => ({ ...w })),
+      openings: p.data.openings.map((o) => ({ ...o })),
+      rooms: p.data.rooms.map((r) => ({ ...r })),
+      settings: { ...p.data.settings },
+    });
+    alert('Шаблон сохранён: ' + nm.trim());
+    if (tplOpen) void refreshTpl();
+  };
+  const exportTpl = (t: ProjectTemplate) => {
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([JSON.stringify(t, null, 2)], { type: 'application/json' }));
+    a.download = `template-${t.name}.json`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1500);
+  };
+  const importTpl = async (f: File | null) => {
+    if (!f) return;
+    try {
+      const t = JSON.parse(await f.text()) as ProjectTemplate;
+      if (!t.name || !Array.isArray(t.walls)) throw new Error('bad');
+      await templatesDb.templates.add({ name: t.name, createdAt: Date.now(), walls: t.walls, openings: t.openings ?? [], rooms: t.rooms ?? [], settings: t.settings });
+      void refreshTpl();
+    } catch {
+      alert('Файл не читается как шаблон ElectroCalc');
+    }
+    if (tplFileRef.current) tplFileRef.current.value = '';
   };
   const doBackup = async () => {
     setBusy('Готовлю бэкап…');
@@ -126,6 +188,7 @@ export default function ProjectsList() {
           <p className="muted">План помещений · стены и проёмы · автотрассы кабелей · щит, смета и отправка заказчику</p>
         </div>
         <div className="spacer" />
+        <button className="btn" style={nb} onClick={() => setTraceOpen(true)}>🖼 Распознать стены</button>
         <button className="btn" style={nb} onClick={() => setWorksOpen(true)}>📒 Учёт работ</button>
         <button className="btn" style={nb} onClick={() => setSyncOpen(true)}>☁️ Синхронизация</button>
         <button className="btn primary" style={nb} onClick={() => setSettings(true)}>Смета по умолчанию</button>
@@ -145,7 +208,7 @@ export default function ProjectsList() {
         </div>
         <div className="muted small" style={{ marginTop: 6 }}>
           Данные проектов — локально (IndexedDB) + облако Supabase. Книга работ — в облаке (📒): web владеет, Android читает.
-          Правки сохраняются автоматически; история версий — 📸; закупка/маржа — 🛒; документы/альбом PDF — «Док.».
+          Правки сохраняются автоматически; история версий — 📸; закупка/маржа — 🛒; документы/альбом PDF — «Док.»; шаблоны и распознавание стен — 🖼/⚙️.
           {busy ? <b> {busy}</b> : null}
         </div>
       </div>
@@ -153,7 +216,10 @@ export default function ProjectsList() {
       <div className="card">
         <div className="row-between">
           <h2>Новый проект</h2>
-          <button className="btn" style={nb} onClick={() => setShowDefaults((v) => !v)}>{showDefaults ? 'Скрыть defaults' : '⚙️ Defaults нового проекта'}</button>
+          <div className="actions">
+            <button className="btn" style={nb} onClick={openTpl}>⚙️ Шаблоны ({tplList.length})</button>
+            <button className="btn" style={nb} onClick={() => setShowDefaults((v) => !v)}>{showDefaults ? 'Скрыть defaults' : '⚙️ Defaults нового проекта'}</button>
+          </div>
         </div>
         <div className="form-row">
           <label>Название<input value={name} onChange={(e) => setName(e.target.value)} placeholder="Квартира на Монтажной" /></label>
@@ -161,6 +227,12 @@ export default function ProjectsList() {
           <label>Тип объекта
             <select value={type} onChange={(e) => setType(e.target.value)}>
               {['Квартира', 'Коттедж', 'Офис', 'Магазин', 'Другое'].map((t) => <option key={t}>{t}</option>)}
+            </select>
+          </label>
+          <label>Шаблон
+            <select value={tplId} onChange={(e) => setTplId(e.target.value)}>
+              <option value="">— пустой проект —</option>
+              {tplList.map((t) => <option key={t.id} value={String(t.id)}>{t.name} · стен {t.walls.length}</option>)}
             </select>
           </label>
           <button className="btn primary" style={nb} onClick={() => void create()}>Создать и открыть</button>
@@ -238,6 +310,7 @@ export default function ProjectsList() {
                       <button className="btn primary" style={nb} onClick={() => void openProject(p.id)}>Открыть</button>
                       <button className="btn" style={nb} title="Документы: альбом PDF, смета, КП, акт" onClick={() => setDocsFor(p.id)}>Док.</button>
                       <button className="btn" style={nb} title="Экспорт JSON проекта" onClick={() => download(p)}>Экспорт</button>
+                      <button className="btn" style={nb} title="Сохранить стены/зоны/параметры как шаблон" onClick={() => void saveAsTemplate(p)}>📋</button>
                       <button className="btn" style={nb} title="Лист закупки и маржа" onClick={() => setPurchaseFor(p.id)}>🛒</button>
                       <button className="btn" style={nb} title="История версий (снимки)" onClick={() => setSnapFor(p.id)}>📸</button>
                       <button className="btn danger" style={nb} title="Удалить проект (можно вернуть)" onClick={() => { if (confirm(`Удалить "${p.name}"? Действие можно отменить.`)) void deleteProject(p.id); }}>🗑</button>
@@ -258,6 +331,43 @@ export default function ProjectsList() {
         </div>
       )}
       {snapFor && <Snapshots projectId={snapFor} onClose={() => setSnapFor(null)} />}
+
+      {tplOpen && (
+        <div style={{ position: 'fixed', inset: 0, background: 'rgba(20,26,33,.45)', zIndex: 80, display: 'grid', placeItems: 'center', padding: 20 }} onClick={() => setTplOpen(false)}>
+          <div className="card" style={{ maxWidth: 640, width: '100%', maxHeight: '86vh', overflow: 'auto' }} onClick={(e) => e.stopPropagation()}>
+            <div className="row-between">
+              <h2>Шаблоны проектов</h2>
+              <button className="btn" onClick={() => setTplOpen(false)}>Закрыть ✕</button>
+            </div>
+            <div className="muted small" style={{ marginBottom: 10 }}>
+              Шаблон = стены + проёмы + зоны + параметры объекта. Точки, линии, трассы и смета в шаблон не входят.
+              Создаются кнопкой 📋 у проекта или из распознавания чертежа (🖼).
+            </div>
+            <div className="actions" style={{ marginBottom: 10 }}>
+              <label className="btn" style={{ cursor: 'pointer' }}>Импорт шаблона<input ref={tplFileRef} type="file" accept=".json" style={{ display: 'none' }} onChange={(e) => void importTpl(e.target.files?.[0] ?? null)} /></label>
+            </div>
+            <table className="table">
+              <thead><tr><th>Название</th><th className="num">Стен</th><th className="num">Зон</th><th>Создан</th><th /></tr></thead>
+              <tbody>
+                {tplList.map((t) => (
+                  <tr key={t.id}>
+                    <td><b>{t.name}</b></td>
+                    <td className="num">{t.walls.length}</td>
+                    <td className="num">{t.rooms.length}</td>
+                    <td className="num">{new Date(t.createdAt).toLocaleDateString('ru-RU')}</td>
+                    <td className="actions">
+                      <button className="btn mini" onClick={() => { setTplId(String(t.id)); setTplOpen(false); }}>Выбрать для нового</button>
+                      <button className="btn mini" onClick={() => exportTpl(t)}>⬇</button>
+                      <button className="btn mini danger" onClick={async () => { if (confirm('Удалить шаблон «' + t.name + '»?')) { await templatesDb.templates.delete(t.id!); void refreshTpl(); } }}>✕</button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+            {tplList.length === 0 && <p className="muted">Шаблонов пока нет. Сохрани проект как шаблон (📋) или распознай чертёж (🖼).</p>}
+          </div>
+        </div>
+      )}
     </div>
   );
 }
