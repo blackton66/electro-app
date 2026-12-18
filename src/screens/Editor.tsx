@@ -15,6 +15,7 @@ import Iso3d from '../ui/Iso3d';
 import NumInput from '../ui/NumInput';
 import Calc from './Calc';
 import PanelBoard from './PanelBoard';
+import Snapshots from '../ui/Snapshots';
 
 const DEFAULT_BUNDLE_GAP = 20;
 const DEFAULT_LINE_WIDTH = 1.5;
@@ -57,6 +58,7 @@ export default function Editor() {
   const updateCurrent = useAppStore((s) => s.updateCurrent);
   const undo = useAppStore((s) => s.undo);
   const canUndo = useAppStore((s) => s.past.length > 0);
+  const takeSnapshot = useAppStore((s) => s.takeSnapshot);
   const [tool, setTool] = useState<Tool>('select');
   const [appliance, setAppliance] = useState<string | null>(null);
   const [sel, setSel] = useState<{ type: 'room' | 'point' | 'circuit' | 'wall' | 'opening' | 'link'; id: string } | null>(null);
@@ -79,6 +81,7 @@ export default function Editor() {
   const [printOpen, setPrintOpen] = useState(false);
   const [elevOpen, setElevOpen] = useState(false);
   const [isoOpen, setIsoOpen] = useState(false);
+    const [snapOpen, setSnapOpen] = useState(false);
   const [hiddenCircuits, setHiddenCircuits] = useState<string[]>([]);
   const [hiddenKinds, setHiddenKinds] = useState<PointKind[]>([]);
   const [hidePointsWithCircuit, setHidePointsWithCircuit] = useState(true);
@@ -317,12 +320,16 @@ export default function Editor() {
   if (view === 'panel') return <PanelBoard data={current.data} onBack={() => setView('edit')} />;
 
   const recalc = () => { try { updateCurrent((p) => withRouting(p)); } catch (e) { alert('Ошибка расчета: ' + (e instanceof Error ? e.message : String(e))); } };
-  const clearRoutes = () => {
-    if (!confirm('Удалить все трассы, автосвязи и автокоробки? Ручные связи и ручные коробки останутся.')) return;
+    const clearRoutes = async () => {
+    if (!confirm('Удалить все трассы, автосвязи и автокоробки? Ручные связи и ручные коробки останутся. Перед удалением будет сделан снимок проекта.')) return;
+    if (dirty) await saveCurrent();
+    await takeSnapshot('Перед очисткой трасс', 'pre-op');
     updateCurrent((p) => ({ ...p, data: { ...p.data, points: p.data.points.filter((x) => !(x.kind === 'junction' && x.auto)), links: p.data.links.filter((l) => l.manual), routing: null } }));
   };
-  const makeRooms = () => {
-    if (!confirm('Пересобрать зоны комнат по замкнутым контурам стен? Текущие зоны будут заменены (имена и типы перенесутся).')) return;
+  const makeRooms = async () => {
+    if (!confirm('Пересобрать зоны комнат по замкнутым контурам стен? Текущие зоны будут заменены (имена и типы перенесутся). Перед пересборкой будет сделан снимок проекта.')) return;
+    if (dirty) await saveCurrent();
+    await takeSnapshot('Перед «Комнаты из стен»', 'pre-op');
     updateCurrent((p) => {
       const rooms = reconcileRooms(p.data.rooms, p.data.walls, p.data.settings.ceilingMm, true, p.data.settings.minRoomAreaM2);
       const points = p.data.points.map((pt) => (pt.roomId && rooms.some((r) => r.id === pt.roomId) ? pt : { ...pt, roomId: roomsNearPoint(rooms, pt.x, pt.y, 150)[0] ?? '' }));
@@ -379,6 +386,7 @@ export default function Editor() {
         <div className="title">{current.name}{dirty ? ' *' : ''}</div>
         <div className="spacer" />
         <button className="btn" onClick={() => setHelpOpen(true)} title="Справка">?</button>
+        <button className="btn" onClick={() => setSnapOpen(true)} title="Снимки проекта (история версий)">📸</button>
         <button className="btn" disabled={!canUndo} onClick={undo} title="Ctrl+Z">↶</button>
         <button className="btn" onClick={makeRooms}>Комнаты из стен</button>
         <button className="btn primary" onClick={recalc}>Рассчитать трассы</button>
@@ -859,6 +867,7 @@ export default function Editor() {
       {printOpen && <PrintSheet data={current.data} project={current.name} address={current.address} onClose={() => setPrintOpen(false)} />}
       {elevOpen && <Elevations data={current.data} project={current.name} onClose={() => setElevOpen(false)} />}
       {isoOpen && <Iso3d data={current.data} onClose={() => setIsoOpen(false)} />}
+      {snapOpen && <Snapshots projectId={current.id} onClose={() => setSnapOpen(false)} />}
     </div>
   );
 }

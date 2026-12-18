@@ -12,6 +12,8 @@ import Snapshots from '../ui/Snapshots';
 import PurchaseList from './PurchaseList';
 import Works from './Works';
 
+const nb: React.CSSProperties = { whiteSpace: 'nowrap' };
+
 export default function ProjectsList() {
   const projects = useAppStore((s) => s.projects);
   const createProject = useAppStore((s) => s.createProject);
@@ -121,17 +123,17 @@ export default function ProjectsList() {
           <p className="muted">План помещений · стены и проёмы · автотрассы кабелей · щит, смета и отправка заказчику</p>
         </div>
         <div className="spacer" />
-        <button className="btn" onClick={() => setWorksOpen(true)}>📒 Учёт работ</button>
-        <button className="btn" onClick={() => setSyncOpen(true)}>☁️ Синхронизация</button>
-        <button className="btn primary" onClick={() => setSettings(true)}>Смета по умолчанию</button>
+        <button className="btn" style={nb} onClick={() => setWorksOpen(true)}>📒 Учёт работ</button>
+        <button className="btn" style={nb} onClick={() => setSyncOpen(true)}>☁️ Синхронизация</button>
+        <button className="btn primary" style={nb} onClick={() => setSettings(true)}>Смета по умолчанию</button>
       </header>
 
       <div className="card">
         <div className="row-between">
           <h2>Общие настройки сметы</h2>
           <div className="actions">
-            <button className="btn" onClick={() => void doBackup()} disabled={!!busy}>📦 Полный бэкап</button>
-            <label className="btn" style={{ cursor: 'pointer' }}>Восстановить из бэкапа<input ref={backupRef} type="file" accept=".json" style={{ display: 'none' }} onChange={(e) => void doRestore(e.target.files?.[0] ?? null)} /></label>
+            <button className="btn" style={nb} onClick={() => void doBackup()} disabled={!!busy}>📦 Полный бэкап</button>
+            <label className="btn" style={{ ...nb, cursor: 'pointer' }}>Восстановить из бэкапа<input ref={backupRef} type="file" accept=".json" style={{ display: 'none' }} onChange={(e) => void doRestore(e.target.files?.[0] ?? null)} /></label>
           </div>
         </div>
         <div className="muted small">
@@ -148,7 +150,7 @@ export default function ProjectsList() {
       <div className="card">
         <div className="row-between">
           <h2>Новый проект</h2>
-          <button className="btn" onClick={() => setShowDefaults((v) => !v)}>{showDefaults ? 'Скрыть defaults' : '⚙️ Defaults нового проекта'}</button>
+          <button className="btn" style={nb} onClick={() => setShowDefaults((v) => !v)}>{showDefaults ? 'Скрыть defaults' : '⚙️ Defaults нового проекта'}</button>
         </div>
         <div className="form-row">
           <label>Название<input value={name} onChange={(e) => setName(e.target.value)} placeholder="Квартира на Монтажной" /></label>
@@ -158,7 +160,7 @@ export default function ProjectsList() {
               {['Квартира', 'Коттедж', 'Офис', 'Магазин', 'Другое'].map((t) => <option key={t}>{t}</option>)}
             </select>
           </label>
-          <button className="btn primary" onClick={() => void create()}>Создать и открыть</button>
+          <button className="btn primary" style={nb} onClick={() => void create()}>Создать и открыть</button>
         </div>
         {showDefaults && (
           <div style={{ marginTop: 12, borderTop: '1px solid #e6dfd2', paddingTop: 12 }}>
@@ -187,7 +189,7 @@ export default function ProjectsList() {
                 </select>
               </label>
               <label>Мин. площадь зоны, м²<input type="number" min={0.3} max={20} step={0.1} value={def.minRoomAreaM2} onChange={(e) => patchDef({ minRoomAreaM2: Number(e.target.value) || 1.5 })} /></label>
-              <button className="btn" onClick={() => { if (confirm('Сбросить defaults к заводским?')) resetDef(); }}>Сбросить</button>
+              <button className="btn" style={nb} onClick={() => { if (confirm('Сбросить defaults к заводским?')) resetDef(); }}>Сбросить</button>
             </div>
           </div>
         )}
@@ -210,7 +212,7 @@ export default function ProjectsList() {
               catch { alert('Файл не читается: ожидался JSON проекта ElectroCalc'); }
               e.target.value = '';
             }} />
-            <button className="btn" onClick={() => fileRef.current?.click()}>Импорт JSON</button>
+            <button className="btn" style={nb} onClick={() => fileRef.current?.click()}>Импорт JSON</button>
           </div>
         </div>
         <table className="table">
@@ -229,11 +231,11 @@ export default function ProjectsList() {
                   <td>{overrides ? <span className="tag">{overrides} правок</span> : <span className="muted small">общая</span>}</td>
                   <td className="num">{new Date(p.updatedAt).toLocaleString('ru-RU')}</td>
                   <td className="actions">
-                    <button className="btn primary" onClick={() => void openProject(p.id)}>Открыть</button>
-                    <button className="btn" onClick={() => download(p)}>Экспорт</button>
-                    <button className="btn" title="Лист закупки и маржа" onClick={() => setPurchaseFor(p.id)}>🛒</button>
-                    <button className="btn" title="История версий" onClick={() => setSnapFor(p.id)}>📸</button>
-                    <button className="btn danger" onClick={() => { if (confirm(`Удалить "${p.name}"? Действие можно отменить.`)) void deleteProject(p.id); }}>Удалить</button>
+                    <button className="btn primary" style={nb} onClick={() => void openProject(p.id)}>Открыть</button>
+                    <button className="btn" style={nb} onClick={() => download(p)}>Экспорт</button>
+                    <button className="btn" style={nb} title="Лист закупки и маржа" onClick={() => setPurchaseFor(p.id)}>🛒</button>
+                    <button className="btn" style={nb} title="История версий" onClick={() => setSnapFor(p.id)}>📸</button>
+                    <button className="btn danger" style={nb} onClick={() => { if (confirm(`Удалить "${p.name}"? Действие можно отменить.`)) void deleteProject(p.id); }}>Удалить</button>
                   </td>
                 </tr>
               );
@@ -246,7 +248,7 @@ export default function ProjectsList() {
       {lastDeleted && (
         <div className="toast">
           <span>Проект «{lastDeleted.name}» удалён.</span>
-          <button className="btn mini" onClick={() => void restoreDeleted()}>Вернуть</button>
+          <button className="btn mini" style={nb} onClick={() => void restoreDeleted()}>Вернуть</button>
         </div>
       )}
       {snapFor && <Snapshots projectId={snapFor} onClose={() => setSnapFor(null)} />}
